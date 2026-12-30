@@ -280,7 +280,7 @@ fn script_renders_rows_with_nested_string_callbacks() -> Result<()> {
         function render(rows) { return rows.map(makeRow).join(' '); }
         function refresh() { return {card: render(['a ', 'b '])}; }
     "#;
-    let result = run_script(source, "main.js", "{}".into(), INVOCATION, &mut Vec::new())?;
+    let result = run_script(source, "main.js", "{}".into(), INVOCATION, &mut Vec::new(), false)?;
     assert_eq!(result, r#"{"card":"a b"}"#);
     Ok(())
 }
@@ -295,7 +295,8 @@ fn limits_script_logs_and_locates_syntax_and_runtime_errors() -> Result<()> {
             "main.js",
             "{}".into(),
             INVOCATION,
-            &mut logs
+            &mut logs,
+            false
         )?,
         "{}"
     );
@@ -316,6 +317,7 @@ fn limits_script_logs_and_locates_syntax_and_runtime_errors() -> Result<()> {
             "{}".into(),
             INVOCATION,
             &mut logs,
+            false,
         )
         .unwrap_err()
         .to_string();

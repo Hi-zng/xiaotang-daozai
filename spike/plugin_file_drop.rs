@@ -104,6 +104,7 @@ impl Package {
                 "{}".into(),
                 "typeof fileDrop === 'function' ? 'ready' : ''",
                 &mut Vec::new(),
+                false,
             )? != "ready"
         {
             return Err(fail("声明 file.drop 的脚本须提供 fileDrop(input) 函数"));
@@ -504,6 +505,7 @@ impl Target {
             json!({ "files": files, "settings": self.settings }).to_string(),
             "JSON.stringify(fileDrop(__input))",
             &mut Vec::new(),
+            false,
         )
         .map_err(|_| "插件处理文件失败，请查看插件说明".into())
     }

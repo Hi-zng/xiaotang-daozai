@@ -1000,7 +1000,7 @@ fn market_install_explains_real_script_timeout_without_masking_other_errors() {
     let run = |source: &str| {
         devtools::run_script(
             source.as_bytes(), "main.js", "{}".into(),
-            "JSON.stringify(refresh(__input))", &mut Vec::new(),
+            "JSON.stringify(refresh(__input))", &mut Vec::new(), false,
         )
     };
     let timeout = run("function refresh() { while (true) {} }").unwrap_err();

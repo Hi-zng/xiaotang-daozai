@@ -28,6 +28,8 @@ mod capabilities;
 mod font_assets;
 #[path = "plugin_devtools.rs"]
 mod devtools;
+#[path = "host_exec.rs"]
+mod host_exec;
 #[path = "navigation_icon.rs"]
 mod navigation_icon;
 pub(crate) use navigation_icon::NavigationIcon;
@@ -1648,6 +1650,7 @@ impl Package {
         let ready = !self.manifest.requires_ready_source() || mocked_ready.unwrap_or(source_ready);
         let raw = devtools::run_script(
             self.source.as_bytes(), &self.manifest.entry, input.to_string(), invocation, logs,
+            self.manifest.has_capability("host.exec"),
         )?;
         let (raw, form_reads) = if track_form {
             serde_json::from_str::<(String, BTreeSet<String>)>(&raw)?

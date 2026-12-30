@@ -802,6 +802,7 @@ fn run_realtime_sample(package: &Package, mut input: Value) -> Result<Output> {
         input.to_string(),
         invocation,
         &mut Vec::new(),
+        false,
     )?;
     let result: Output = serde_json::from_str(&result)?;
     assert!(result.status.as_ref().is_some_and(PluginStatus::valid));

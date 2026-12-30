@@ -98,6 +98,7 @@
           "lyrics.source",
           "quota.source",
           "quota.read",
+          "host.exec",
           "status.page",
           "status.canvas",
           "appearance.christmas",

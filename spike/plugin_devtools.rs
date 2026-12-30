@@ -308,6 +308,7 @@ pub(super) fn run_script(
     input: String,
     invocation: &str,
     lines: &mut Vec<String>,
+    allow_exec: bool,
 ) -> Result<String> {
     use rquickjs::{function::Rest, Coerced, Context, Error, FromJs, Function, Object, Runtime};
 
@@ -317,7 +318,8 @@ pub(super) fn run_script(
     let ctx = Context::full(&runtime)?;
     let captured = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&captured);
-    let end = Instant::now() + Duration::from_millis(30);
+    let budget = if allow_exec { 3000 } else { 30 };
+    let end = Instant::now() + Duration::from_millis(budget);
     let timed_out = Rc::new(Cell::new(false));
     let interrupted = Rc::clone(&timed_out);
     runtime.set_interrupt_handler(Some(Box::new(move || {
@@ -360,6 +362,13 @@ pub(super) fn run_script(
             )?,
         )?;
         c.globals().set("console", console)?;
+        if allow_exec && super::host_exec::exec_enabled() {
+            let host = Object::new(c.clone())?;
+            host.set("exec", Function::new(c.clone(), |cmd: String, args: String| {
+                super::host_exec::host_exec(cmd, args)
+            })?)?;
+            c.globals().set("host", host)?;
+        }
         let execute = || -> rquickjs::Result<String> {
             c.eval::<(), _>(source)?;
             c.globals().set("__input", c.json_parse(input)?)?;

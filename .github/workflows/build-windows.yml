@@ -1,0 +1,17 @@
+name: Build Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [host-exec]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked --features sdk-js --bin daozai
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daozai-exe
+          path: target/release/daozai.exe
