@@ -1167,6 +1167,8 @@ pub struct App {
     pub(crate) taskbar_lift:Spring,
     browser_at_top:bool,
     browser_minimal_active:bool,
+    /// 半透明歌词条当前不透明度（平滑过渡，1=正常）。
+    ghost_alpha:f32,
     /// 「跟随鼠标」的换屏状态与光标所在的屏幕。
     follow:crate::follow_display::Follow,
     cursor_display:Option<String>,
@@ -1475,7 +1477,7 @@ impl App {
             settings_plugin:None,
             #[cfg(windows)]
             island_hotkey_error: false,
-            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
+            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, ghost_alpha:1.0, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, message_light: Default::default(), notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), qq_order:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             #[cfg(windows)]
@@ -2936,12 +2938,25 @@ impl App {
         else {crate::smtc::POLL_BACKGROUND}
     }
 
+    /// 当前歌曲确有同步歌词（没歌词时避让仍收成细线，不显示歌名占位）。
+    fn has_synced_lyrics(&self)->bool {
+        !self.music_lyrics_limited() && lyric_key_matches(&self.ly.key,&self.media)
+            && self.ly.lyrics.as_ref().is_some_and(|lyrics|lyrics.synced
+                && lyrics.lines.iter().any(|line|!line.text.trim().is_empty()))
+    }
+    /// 自动避让（浏览器等遮住岛）时改显半透明穿透歌词条，而不是收成细线。
+    pub(crate) fn ghost_lyrics_active(&self)->bool {
+        self.settings.ghost_lyrics && self.browser_minimal_active && !self.open
+            && self.settings.island_lyrics && self.settings.visible_pages[0]
+            && self.media.is_music() && self.media.playing && self.has_synced_lyrics()
+    }
     fn island_lyrics_active(&self)->bool {
         if self.side() {return false;}
         // 任务栏空位放不下最窄的歌词条时显示常驻内容。
         if self.lyric_base_width()<LYRIC_BAR_MIN {return false;}
         self.settings.island_lyrics && self.settings.visible_pages[0] && self.media.is_music() && self.media.playing
-            && !self.browser_minimal_active && !self.hotkey_minimal && !self.follow.minimal()
+            && (!self.browser_minimal_active || self.ghost_lyrics_active())
+            && !self.hotkey_minimal && !self.follow.minimal()
     }
     pub(crate) fn compact_notices(&self)->bool {
         // 任务栏里没有放小图标的余地，提示统一在任务栏上方弹出。
@@ -3691,10 +3706,25 @@ impl App {
         let hit = if click_strip && !self.open {self.last_island}
             else if side {self.side_hit_rect(win,p_prev,self.page_height.pos).translate(offset)} else {orient(self.hit_rect(cx, top, p_prev))};
         self.last_hit=hit;
+        // 半透明歌词条：避让时不收成细线，歌词条大幅透明且点击穿透到下层应用；
+        // 只有移到岛最上边缘（底部停靠为最下边缘）才恢复命中，在该边缘双击展开。
+        let ghost=self.ghost_lyrics_active() && self.notice.is_none() && self.notification_bell().is_none() && self.position_drag.is_none();
+        let ghost_edge=ghost.then(||{
+            let edge=8.0;
+            if self.dock()==model::Dock::Bottom {
+                Rect::from_min_max(Pos2::new(hit.left(),(hit.bottom()-edge).max(hit.top())),hit.max)
+            } else {
+                Rect::from_min_max(hit.min,Pos2::new(hit.right(),(hit.top()+edge).min(hit.bottom())))
+            }
+        });
+        let ghost_edge_hovered=ghost_edge.zip(env.cursor).is_some_and(|(r,c)|r.contains(c));
+        let ghost_double_clicked=ghost_edge.is_some_and(|edge|
+            ui.interact(edge,ui.id().with("ghost-lyrics-edge"),egui::Sense::click()).double_clicked())
+            && ghost_edge_hovered;
         let page_before=self.page;
         let previous_menu=self.shelf_menu_rect.take();
         let over_bridge=self.taskbar_bridge(win,self.last_island).zip(env.cursor).is_some_and(|(r,c)|r.contains(c));
-        let inside = !env.fullscreen_hidden && !env.screen_locked && env.cursor.is_some_and(|c| hit.contains(c) || over_bridge || previous_menu.is_some_and(|r|r.contains(c)));
+        let inside = !env.fullscreen_hidden && !env.screen_locked && env.cursor.is_some_and(|c| hit.contains(c) || over_bridge || previous_menu.is_some_and(|r|r.contains(c))) && (!ghost || ghost_edge_hovered);
         let can_keep_hover = !env.fullscreen_hidden && !env.screen_locked && self.position_drag.is_none();
         // 翻页和列表滚动会消耗滚轮增量，必须在处理它们之前记录手动输入。
         let hover_enabled=self.settings.hover_switch_pages && can_keep_hover;
@@ -3702,19 +3732,22 @@ impl App {
             ctx.input(|i|i.pointer.any_down() || i.pointer.any_released() || i.raw_scroll_delta!=Vec2::ZERO
                 || i.events.iter().any(|e|matches!(e,egui::Event::Key{pressed:true,..}))));
         // 以静止细线为准，避免收起动画和悬停形变把感应区撑到标签栏以外。
-        let strip_hover_area = (can_keep_hover && strip && (self.settings.wide_minimal_hover || self.settings.expand_on_click))
+        let strip_hover_area = if can_keep_hover && ghost {
+            Some(self.last_island.expand2(Vec2::new(8.0,8.0))
+                .intersect(env.screen.map_or(win,|screen|win.intersect(screen))))
+        } else { (can_keep_hover && strip && (self.settings.wide_minimal_hover || self.settings.expand_on_click))
             .then(|| {
                 let (w,h)=self.base_size();
                 let margin=if side {Vec2::new(20.,42.)} else {Vec2::new(42.,20.)};
                 self.island_rect(win,w,h).translate(offset).expand2(margin)
                     .intersect(env.screen.map_or(win,|screen|win.intersect(screen)))
-            });
+            }) };
         // 和原生唤醒区一样，右边和下边不包括在内，避免吃到相邻屏幕的首个像素。
         let near_strip = !self.open && strip_hover_area.zip(env.cursor).is_some_and(|(area,point)| {
             (area.left()..area.right()).contains(&point.x) && (area.top()..area.bottom()).contains(&point.y)
         });
         // 先注册背景按钮，让后绘制的时钟、音乐和常驻入口优先处理各自的点击。
-        let click_open = self.settings.expand_on_click && !self.open && can_keep_hover
+        let click_open = self.settings.expand_on_click && !self.open && can_keep_hover && !ghost
             && !self.follow.minimal() && !self.touch_hover_guard && !self.drag_hot
             && (self.compact_notices() || self.notice.is_none())
             && ui.interact(hit,ui.id().with("click-open-island"),egui::Sense::click()).clicked() && inside;
@@ -3733,7 +3766,7 @@ impl App {
         self.page_scroll_area=self.page_scroll_area.filter(|area|self.open && !self.hover_lock
             && !env.fullscreen_hidden && !env.screen_locked && env.cursor.is_some_and(|c|area.contains(c))
             && !ctx.input(|i|i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape)));
-        let page_hover=inside || near_strip || self.page_scroll_area.is_some();
+        let page_hover=(inside || near_strip || self.page_scroll_area.is_some()) && !ghost;
         // 展开时，穿过面板到通知图标之间的空隙也算悬停；按钮仍只在图标本身响应点击。
         let on_notice=env.cursor.is_some_and(|c|badge.into_iter().chain(notice).any(|mut r|{
             if self.open {
@@ -3990,6 +4023,12 @@ impl App {
         if let Some(wait)=self.tick_follow(env,was_hidden) {ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));}
         let alpha=self.follow.alpha(env.t);
         if alpha<1.0 {ui.multiply_opacity(alpha);}
+        let ghost_target=if ghost && !self.open {
+            self.settings.ghost_lyrics_opacity.clamp(5,90) as f32/100.0
+        } else {1.0};
+        self.ghost_alpha=anim::approach(self.ghost_alpha,ghost_target,10.0,dt);
+        if (self.ghost_alpha-ghost_target).abs()<0.01 {self.ghost_alpha=ghost_target;}
+        if self.ghost_alpha<0.999 {ui.multiply_opacity(self.ghost_alpha);}
         let want = want && !hotkey_closed && !self.follow.minimal();
         let hover_delay=if hover_opened {0.0} else {self.settings.expand_speed.hover_delay(self.effective_minimal() && !near_strip)};
         self.morph(want, hotkey_closed, hover_delay, env.t, dt, click_strip && near_strip);
@@ -4123,7 +4162,7 @@ impl App {
         }
         #[cfg(all(windows, feature = "sdk-material"))]
         // 材质由 GPU 回调绘制，不受 multiply_opacity 影响，换屏淡出淡入时和毛玻璃底板一起撤下。
-        let material_layer = (env.material_active && alpha >= 0.5 && embed < 0.5).then(|| {
+        let material_layer = (env.material_active && alpha >= 0.5 && embed < 0.5 && !ghost).then(|| {
             let radius=if pill {radius.min(body.width().min(body.height())*0.5)} else {radius};
             let notch=(!pill).then_some((flare,flare_h));
             let fallback = if self.glassy() {
@@ -4214,7 +4253,8 @@ impl App {
                 self.draw_notice(&Card::new(ui,panel.min+Vec2::new(self.pet_space(),0.0),clip),panel,&a,&mut cmds,env);
             }
         }else if !plugin_notice_detail && (!minimal_pill || pc > 0.0) {
-            self.resident_header(&base, panel, cx, if restoring_lyrics{0.0}else{pc}, reveal, env, resident_day.as_ref(), &mut cmds);
+            let header_base=if ghost {base.ghost()} else {base.clone()};
+            self.resident_header(&header_base, panel, cx, if restoring_lyrics{0.0}else{pc}, reveal, env, resident_day.as_ref(), &mut cmds);
         }
         if let Some(rect)=notice_rect {
             let c=Card::new(ui,rect.min,rect.intersect(ui.max_rect()));
@@ -4350,6 +4390,12 @@ impl App {
             self.expand_page();
             ctx.request_repaint();
         }
+        if ghost_double_clicked && !self.open && !hotkey_closed {
+            self.hover_lock=false;
+            self.leave_since=None;
+            self.expand_page();
+            ctx.request_repaint();
+        }
 
         // ---------- 输出 ----------
         let rel = |r: Rect| r.translate(-win.min.to_vec2());
@@ -4423,7 +4469,8 @@ impl App {
         // 常驻条两端的动画留白不能盖住相邻窗口按钮。
         let resident_clip=(!self.open && (click_strip || !side && !minimal_strip) && pc<=0.1 && lifted<0.001 && self.drag_stretch.pos.abs()<=0.001 && !self.drag_hot
             && self.w.settled(self.panel_width()) && self.h.settled(self.expanded_height()) && center_guide.is_none() && !message_light && self.shelf_menu_rect.is_none()).then(&outlines);
-        let glass_region=(glass_skin && self.settings.glass_blur || env.opaque_surface)
+        let ghost_out=ghost && !self.open;
+        let glass_region=((glass_skin && self.settings.glass_blur || env.opaque_surface) && !ghost_out)
             .then(||resident_clip.clone().unwrap_or_else(outlines));
         self.update_position_drag(&ctx,env,dt);
         let water_view_transition = self.open && self.page == WATER_PAGE && self.subpage.is_none() && !self.sit_mode
@@ -4510,7 +4557,14 @@ impl App {
             repaint_after.min(Duration::from_millis(32))
         } else { repaint_after };
         cmds.append(&mut self.pending);
-        let next_hit=if click_strip && !self.open {panel}
+        let next_hit=if ghost_out {
+            let edge=8.0;
+            if dock==model::Dock::Bottom {
+                Rect::from_min_max(Pos2::new(panel.left(),(panel.bottom()-edge).max(panel.top())),panel.max)
+            } else {
+                Rect::from_min_max(panel.min,Pos2::new(panel.right(),(panel.top()+edge).min(panel.bottom())))
+            }
+        } else if click_strip && !self.open {panel}
             else if side {self.side_hit_rect(win,self.progress(),self.page_height.pos).translate(offset)} else {orient(self.hit_rect(cx,top,self.progress()))};
         #[cfg(feature="sdk-js")]
         if page_before!=self.page || !self.open || self.page<PAGE_NAMES.len()
@@ -4560,21 +4614,22 @@ impl App {
         };
         #[cfg(not(all(windows, feature="sdk-js")))]
         let file_drop_zone = shelf_drop_zone();
+        let ghost_edge_hovered_out=ghost_out && env.cursor.is_some_and(|c|next_hit.contains(c));
         FrameOut {
             geometry_transitioning,
             region: rel(floating_toast.into_iter().chain(self.shelf_menu_rect.map(|r|r.union(r + ctx.style().visuals.popup_shadow.margin()).expand(1.0 / ctx.pixels_per_point()))).fold(region,Rect::union).intersect(ui.max_rect())),
             // 换屏淡出、淡入时细线随不透明度消失，系统模糊底板不能单独留在原处。
             glass: glass_region.filter(|_| alpha >= 0.5),
             handoff_hidden: env.opaque_surface && alpha < 0.5,
-            blur: glass_skin && self.settings.glass_blur && embed < 0.5,
+            blur: glass_skin && self.settings.glass_blur && embed < 0.5 && !ghost_out,
             #[cfg(all(windows, feature = "sdk-material"))]
             material_layer,
             resident_clip,
             hit: rel(nav_hold.map_or(next_hit,|r|next_hit.union(r))),
             page_scroll_area:self.page_scroll_area.or(canvas_scroll).map(rel),
-            strip_hover_area:strip_hover_area.filter(|_|minimal_strip && !self.open).map(rel),
+            strip_hover_area:strip_hover_area.filter(|_|(minimal_strip || ghost_out) && !self.open).map(rel),
             watch_outside_hover:opening_area_hovered && !inside || self.open && (over_bridge || self.t<self.touch_hold_until || self.t<self.touch_recent_until),
-            click_through: minimal_strip && !click_strip && !self.open && self.position_drag.is_none(),
+            click_through: (minimal_strip && !click_strip || ghost_out && !ghost_edge_hovered_out) && !self.open && self.position_drag.is_none(),
             notice_hit:notice_shape.into_iter().chain(notice_details).chain(messenger_rect).chain(self.shelf_menu_rect).reduce(|a,b|a.union(b)).map(rel),
             top_bar_notice:top_bar_notice.into_iter().chain(notice_details.map(|r|r.intersect(ui.max_rect()))).filter(|r|r.is_positive()).reduce(|a,b|a.union(b)).map(rel),
             file_drop_zone,

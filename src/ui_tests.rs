@@ -4333,7 +4333,7 @@ fn browser_minimal_preserves_preferences_and_restores_the_previous_mode(){
     h.app.settings.pet=true;h.app.settings.minimal=false;h.browser_at_top=Some(true);
     for _ in 0..90 {h.frame(vec![]);}
     assert!(h.hit.height()>20.0,"开关默认关闭时不应自动改变模式");
-    h.app.settings.browser_minimal=true;h.app.settings.save();h.app.settings.island_lyrics=true;
+    h.app.settings.browser_minimal=true;h.app.settings.ghost_lyrics=false;h.app.settings.save();h.app.settings.island_lyrics=true;
     h.media=crate::smtc::NowPlaying{title:"Track".into(),artist:"Artist".into(),position:7.0,duration:120.0,..Default::default()};
     h.app.set_lyrics("Track","Artist",120.0,crate::lyrics::parse_lrc("[00:05]当前歌词"));
     for _ in 0..90 {h.frame(vec![]);}
@@ -4350,6 +4350,38 @@ fn browser_minimal_preserves_preferences_and_restores_the_previous_mode(){
     assert!(h.app.pet_enabled() && h.hit.height()>20.0,"关闭开关后应立即恢复");
     h.app.settings.island_lyrics=false;h.app.set_minimal(true);h.browser_at_top=Some(false);for _ in 0..90 {h.frame(vec![]);}
     assert!(h.app.settings.minimal && h.hit.height()<10.0,"离开浏览器不能撤销手动极简");
+}
+
+#[test]
+fn ghost_lyrics_stay_visible_translucent_and_click_through_until_top_edge_double_click(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    h.app.settings.browser_minimal=true;h.app.settings.island_lyrics=true;
+    assert!(h.app.settings.ghost_lyrics && h.app.settings.ghost_lyrics_opacity==25);
+    h.media=crate::smtc::NowPlaying{title:"Track".into(),artist:"Artist".into(),playing:true,position:7.0,duration:120.0,..Default::default()};
+    h.app.set_lyrics("Track","Artist",120.0,crate::lyrics::parse_lrc("[00:05]当前歌词"));
+    h.browser_at_top=Some(true);
+    for _ in 0..90 {h.frame(vec![]);}
+    assert!(!h.app.open && h.app.ghost_lyrics_active());
+    assert!(h.hit.height()<=8.5,"幽灵歌词只保留最上边缘命中，实际 {:?}",h.hit);
+    assert!(h.click_through,"光标不在最上边缘时点击应穿透到浏览器");
+    // 悬停歌词条本体不展开
+    h.hover(Pos2::new(WIN_W/2.0,20.0),0.8);
+    assert!(!h.app.open && h.click_through);
+    // 移到最上边缘恢复命中，单击不展开、双击展开
+    let edge=Pos2::new(WIN_W/2.0,3.0);
+    h.hover(edge,0.2);
+    assert!(!h.click_through && h.hit.contains(edge),"最上边缘应恢复可点击");
+    h.click(edge);
+    assert!(!h.app.open,"最上边缘单击不应展开");
+    h.click(edge);
+    assert!(h.app.open,"最上边缘双击应展开");
+    // 没歌词时保持细线
+    let mut h=H::new();
+    h.app.settings.browser_minimal=true;h.app.settings.island_lyrics=true;
+    h.media=crate::smtc::NowPlaying{title:"Track".into(),artist:"Artist".into(),playing:true,position:7.0,duration:120.0,..Default::default()};
+    h.browser_at_top=Some(true);
+    for _ in 0..90 {h.frame(vec![]);}
+    assert!(!h.app.ghost_lyrics_active() && h.hit.height()<10.0,"没歌词时仍收成细线");
 }
 
 #[test]
