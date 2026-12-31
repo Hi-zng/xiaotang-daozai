@@ -1987,6 +1987,12 @@ impl H {
         self.frame(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
         self.frame(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
     }
+    fn right_click(&mut self, p: Pos2) {
+        self.cursor = Some(p);
+        self.frame(vec![egui::Event::PointerMoved(p)]);
+        self.frame(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() }]);
+        self.frame(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() }]);
+    }
     fn show_all_mail(&mut self) {
         self.app.show_page(crate::app::MAIL_PAGE);
         self.app.mail.manage.unread_only=false;
@@ -4353,7 +4359,7 @@ fn browser_minimal_preserves_preferences_and_restores_the_previous_mode(){
 }
 
 #[test]
-fn ghost_lyrics_stay_visible_translucent_and_click_through_until_top_edge_double_click(){
+fn ghost_lyrics_stay_visible_translucent_and_click_through_until_top_edge_right_double_click(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.settings.browser_minimal=true;h.app.settings.island_lyrics=true;
     assert!(h.app.settings.ghost_lyrics && h.app.settings.ghost_lyrics_opacity==25);
@@ -4367,14 +4373,17 @@ fn ghost_lyrics_stay_visible_translucent_and_click_through_until_top_edge_double
     // 悬停歌词条本体不展开
     h.hover(Pos2::new(WIN_W/2.0,20.0),0.8);
     assert!(!h.app.open && h.click_through);
-    // 移到最上边缘恢复命中，单击不展开、双击展开
+    // 移到最上边缘恢复命中，左键双击不展开、右键单击不展开、右键双击展开
     let edge=Pos2::new(WIN_W/2.0,3.0);
     h.hover(edge,0.2);
     assert!(!h.click_through && h.hit.contains(edge),"最上边缘应恢复可点击");
     h.click(edge);
-    assert!(!h.app.open,"最上边缘单击不应展开");
     h.click(edge);
-    assert!(h.app.open,"最上边缘双击应展开");
+    assert!(!h.app.open,"最上边缘左键双击不应展开");
+    h.right_click(edge);
+    assert!(!h.app.open,"最上边缘右键单击不应展开");
+    h.right_click(edge);
+    assert!(h.app.open,"最上边缘右键双击应展开");
     // 没歌词时保持细线
     let mut h=H::new();
     h.app.settings.browser_minimal=true;h.app.settings.island_lyrics=true;

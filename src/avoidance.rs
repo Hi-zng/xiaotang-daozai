@@ -134,7 +134,7 @@ impl Picker {
                 ui.separator();
                 setting_row(ui,crate::tr!("常用浏览器", "Popular browsers"),crate::tr!("前台浏览器窗口遮住岛时避让", "Shrink when the active browser window covers the island"),&mut settings.avoid_browsers);
                 ui.separator();
-                setting_row(ui,crate::tr!("避让时显示半透明歌词", "Ghost lyrics while avoiding"),crate::tr!("放歌且有歌词时不收成细线：歌词变透明且点击穿透，移到岛最上边缘双击展开", "Keep lyrics visible but translucent and click-through; double-click the top edge to expand"),&mut settings.ghost_lyrics);
+                setting_row(ui,crate::tr!("避让时显示半透明歌词", "Ghost lyrics while avoiding"),crate::tr!("放歌且有歌词时不收成细线：歌词变透明且点击穿透，移到岛最上边缘右键双击展开", "Keep lyrics visible but translucent and click-through; right-double-click the top edge to expand"),&mut settings.ghost_lyrics);
                 ui.add_enabled_ui(settings.ghost_lyrics,|ui|{
                     crate::extras::settings_control_row(ui,crate::tr!("歌词不透明度", "Lyrics opacity"),100.0,|ui|{
                         ui.add(egui::Slider::new(&mut settings.ghost_lyrics_opacity,5..=90).suffix("%"))

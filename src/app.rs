@@ -1169,6 +1169,8 @@ pub struct App {
     browser_minimal_active:bool,
     /// 半透明歌词条当前不透明度（平滑过渡，1=正常）。
     ghost_alpha:f32,
+    /// 上一次在歌词条上边缘右键按下的时刻与位置，用于右键双击展开判定。
+    ghost_right_press:Option<(f64,Pos2)>,
     /// 「跟随鼠标」的换屏状态与光标所在的屏幕。
     follow:crate::follow_display::Follow,
     cursor_display:Option<String>,
@@ -1477,7 +1479,7 @@ impl App {
             settings_plugin:None,
             #[cfg(windows)]
             island_hotkey_error: false,
-            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, ghost_alpha:1.0, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
+            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, ghost_alpha:1.0, ghost_right_press:None, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, message_light: Default::default(), notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), qq_order:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             #[cfg(windows)]
@@ -3707,7 +3709,7 @@ impl App {
             else if side {self.side_hit_rect(win,p_prev,self.page_height.pos).translate(offset)} else {orient(self.hit_rect(cx, top, p_prev))};
         self.last_hit=hit;
         // 半透明歌词条：避让时不收成细线，歌词条大幅透明且点击穿透到下层应用；
-        // 只有移到岛最上边缘（底部停靠为最下边缘）才恢复命中，在该边缘双击展开。
+        // 只有移到岛最上边缘（底部停靠为最下边缘）才恢复命中，在该边缘右键双击展开。
         let ghost=self.ghost_lyrics_active() && self.notice.is_none() && self.notification_bell().is_none() && self.position_drag.is_none();
         let ghost_edge=ghost.then(||{
             let edge=8.0;
@@ -3718,9 +3720,25 @@ impl App {
             }
         });
         let ghost_edge_hovered=ghost_edge.zip(env.cursor).is_some_and(|(r,c)|r.contains(c));
-        let ghost_double_clicked=ghost_edge.is_some_and(|edge|
-            ui.interact(edge,ui.id().with("ghost-lyrics-edge"),egui::Sense::click()).double_clicked())
-            && ghost_edge_hovered;
+        // 上边缘右键双击展开（左键双击不展开，避免和浏览器标签栏操作冲突）。
+        // egui 的 double_clicked 只认主键，右键双击自己按系统双击间隔约 500ms 判定；
+        // 边缘命中时 click_through 已关，右键落在本窗口，不会弹浏览器右键菜单。
+        let ghost_double_clicked={
+            let mut double=false;
+            if ghost_edge_hovered
+                && ui.ctx().input(|i|i.pointer.button_pressed(egui::PointerButton::Secondary)) {
+                if let Some(pos)=env.cursor {
+                    if self.ghost_right_press.is_some_and(|(t,p)|env.t-t<=0.5 && p.distance(pos)<=8.0) {
+                        double=true;
+                        self.ghost_right_press=None;
+                    } else {
+                        self.ghost_right_press=Some((env.t,pos));
+                    }
+                }
+            }
+            if !ghost {self.ghost_right_press=None;}
+            double
+        };
         let page_before=self.page;
         let previous_menu=self.shelf_menu_rect.take();
         let over_bridge=self.taskbar_bridge(win,self.last_island).zip(env.cursor).is_some_and(|(r,c)|r.contains(c));
