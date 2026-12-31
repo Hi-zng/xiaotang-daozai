@@ -122,6 +122,13 @@ impl App {
         let song=np.is_music();
         let with_lyrics=self.show_lyrics && song;
         let glassy=self.glassy();
+        // 封面取色：强调色跟随封面主色（fluid tint 已做饱和/明度钳制并平滑过渡），
+        // 无封面时 tint 为标题哈希淡色；开关关则保持原白。
+        let cover_accent=self.settings.music_cover_color.then(||self.fluid.tint_color(0.55));
+        if let Some(accent)=cover_accent {
+            // 背景同色相压暗版晕染：整页很淡一层，不抢文字对比。
+            c.fill(30.0,6.0,361.0,128.0,18.0,Color32::from_rgba_unmultiplied(accent.r(),accent.g(),accent.b(),26));
+        }
         let glass_gpu=c.live && self.glass_controls_ready();
         let ctx=c.ui.ctx().clone();
         let playing_t=ctx.animate_bool_with_time(egui::Id::new("np-playing"),np.playing,0.22);
@@ -199,8 +206,8 @@ impl App {
                 self.fluid.set_seek((frac>0.0).then_some((pos.x,pos.y)),hot);
             }
         }else{
-        if frac>0.0 {c.fill(bx,by-th/2.0,(bw*frac).max(th),th,th/2.0,theme::WHITE);}
-        if !glass_gpu && bh>0.01 {c.faded(bh).circle(bx+bw*frac,by,4.5,theme::WHITE);}
+        if frac>0.0 {c.fill(bx,by-th/2.0,(bw*frac).max(th),th,th/2.0,cover_accent.unwrap_or(theme::WHITE));}
+        if !glass_gpu && bh>0.01 {c.faded(bh).circle(bx+bw*frac,by,4.5,cover_accent.unwrap_or(theme::WHITE));}
         }
         if bar.clicked() || bar.drag_stopped() {
             if let Some(position)=seek_position {
@@ -239,6 +246,7 @@ impl App {
         let (previous,previous_card)=btn(162.0,30.0,"m-prev",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Prev);
         paint::skip(&previous_card.scaled(162.0,y,0.76),162.0,y,-1.0,ic);
         let (play,play_card)=btn(210.5,30.0,"m-play",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Play);
+        if let Some(accent)=cover_accent {play_card.circle(210.5,y,13.5,Color32::from_rgba_unmultiplied(accent.r(),accent.g(),accent.b(),70));}
         paint::play_pause(&play_card,210.5,y,if glassy {10.8}else{12.2},playing_t,ic);
         let (next,next_card)=btn(258.0,30.0,"m-next",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Next);
         paint::skip(&next_card.scaled(258.0,y,0.76),258.0,y,1.0,ic);
@@ -389,7 +397,7 @@ impl App {
                 let distance=index as f32-position;
                 if distance.abs()>2.2 {continue;}
                 let active=current==Some(index);
-                let ink=if active {active_ink.unwrap_or(theme::WHITE)}else{inactive_ink.unwrap_or(theme::GRAY)};
+                let ink=if active {active_ink.unwrap_or_else(||if self.settings.music_cover_color{self.fluid.tint_color(0.35)}else{theme::WHITE})}else{inactive_ink.unwrap_or(theme::GRAY)};
                 let row=col.faded((1.0-distance.abs()*0.35).clamp(0.0,1.0));
                 let font=row.font(if active {12.0}else{10.0},if active {W::Semibold}else{W::Regular});
                 #[cfg(feature="sdk-js")]

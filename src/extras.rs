@@ -4279,6 +4279,7 @@ impl App {
                                 settings_search_focus::row(ui, Target::IslandLyrics, |ui| setting_row(ui,settings_text(ISLAND_LYRICS_LABEL),crate::tr!("播放时收起的岛显示当前句，其他常驻图标暂时隐藏；无同步歌词时显示封面和歌名", "Show the current lyric while collapsed, or show artwork and the track title when synced lyrics are unavailable."),&mut self.settings.island_lyrics));
                                 ui.separator();
                                 settings_search_focus::row(ui, Target::ExpandedLyrics, |ui| setting_row(ui,settings_text(EXPANDED_LYRICS_LABEL),crate::tr!("在播放器右侧同步滚动", "Scroll synced lyrics beside playback controls"),&mut self.settings.lyrics_enabled));
+                                setting_row(ui,crate::tr!("封面取色", "Cover colors"),crate::tr!("音乐页颜色跟随封面主色，切歌平滑过渡", "Music page colors follow the cover art"),&mut self.settings.music_cover_color);
                                 self.show_lyrics=self.settings.lyrics_enabled;
                                 #[cfg(feature="sdk-js")]
                                 {

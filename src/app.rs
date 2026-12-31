@@ -4162,7 +4162,7 @@ impl App {
             painter.rect_filled(r,r.width()/2.0,paint::alpha(self.island_overlay_fill(),appear));
             if glass_skin {painter.rect_stroke(r,r.width()/2.0,egui::Stroke::new(1.0_f32,paint::alpha(self.glass_rim(),appear)),egui::StrokeKind::Inside);}
         }
-        if !self.glassy() && self.effective_skin()==model::Skin::Fluid {
+        if !self.glassy() && (self.effective_skin()==model::Skin::Fluid || self.settings.music_cover_color) {
             self.fluid_origin=body.min;
             let art=self.music_artwork.as_ref().map(|(_,texture)|texture.id());
             if art!=self.fluid_art || self.media.title!=self.fluid_title {
