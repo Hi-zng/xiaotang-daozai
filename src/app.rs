@@ -5857,11 +5857,11 @@ impl App {
         let bpos = (lerp(pb.0, hb.0, m), lerp(pb.1, hb.1, m));
         if show_battery {
             // 电量位优先无线设备（耳机等），没有读数时回退电脑电量；悬停提示区分来源。
-            let (pct,charging)=match &wireless_battery{Some((_,pct,charging))=>(Some(*pct),*charging),None=>(env.battery,env.charging)};
+            let (pct,charging)=match &wireless_battery{Some((_,pct,charging,_))=>(Some(*pct),*charging),None=>(env.battery,env.charging)};
             paint::battery(&base.faded(lerp(layout.clearance(bar::BATTERY),1.0,m)), bpos.0, bpos.1, pct, charging, bk);
-            if let Some((name,pct,_))=&wireless_battery {
+            if let Some((name,pct,_,note))=&wireless_battery {
                 let hit=base.hit(bpos.0-11.0,bpos.1-11.0,22.0,22.0,"header-wireless-battery");
-                let _=crate::quota_ui::bar_tooltip(hit,format!("{name} · {pct}%"));
+                let _=crate::quota_ui::bar_tooltip(hit,if note.is_empty(){format!("{name} · {pct}%")}else{format!("{name} · {pct}% · {note}")});
             }
         }
 

@@ -299,6 +299,7 @@ impl App {
     }
     /// 对比新旧快照，记录一次性动效并按需在岛上提示。
     pub(crate) fn track_wireless_changes(&mut self,next:&[Device]) {
+        self.cache_header_battery(next);
         let now=self.t;
         self.wireless_seen_at.retain(|id,_|next.iter().any(|d|d.connected&&d.id==*id));
         for device in next.iter().filter(|d|d.connected) {self.wireless_seen_at.entry(device.id.clone()).or_insert(now);}
@@ -383,11 +384,41 @@ impl App {
         }
         selected
     }
-    /// 顶栏电量位改显无线设备：取常驻显示第一台有读数的设备（名称, 电量, 是否充电）。
-    pub(crate) fn header_wireless_battery(&self)->Option<(String,u8,bool)>{
-        self.wireless_resident().into_iter().find_map(|d|{
-            d.battery.map(|pct|(d.name.clone(),pct,charging(d,self.wireless_fx.get(&d.id))))
-        })
+    /// 顶栏电量位改显无线设备（名称, 电量, 是否充电, 悬停说明）。
+    /// 不依赖常驻条的连接/模块门槛：常驻勾选的优先，其次已连接的，再其次缓存读数；
+    /// 重启后读数未回、设备短暂断开时继续显示上次真实读数，悬停标注时间，真没设备才回退电脑电量。
+    pub(crate) fn header_wireless_battery(&self)->Option<(String,u8,bool,String)>{
+        let pinned=|d:&Device|self.settings.bluetooth_pinned.contains(&d.id)
+            ||self.settings.bluetooth_pinned.iter().any(|id|id.strip_prefix("mac:").is_some_and(|mac|d.id.to_ascii_uppercase().contains(mac)));
+        let mut candidates:Vec<&Device>=self.wireless_devices.iter().filter(|d|d.battery.is_some()).collect();
+        candidates.sort_by_key(|d|(!pinned(d),!d.connected));
+        if let Some(d)=candidates.first() {
+            let pct=d.battery.unwrap();
+            let age=d.reading.as_ref().map(|r|reading_age(r)).unwrap_or_default();
+            let note=if d.connected {age} else {format!("未连接 · {age}")};
+            return Some((d.name.clone(),pct,charging(d,self.wireless_fx.get(&d.id)),note));
+        }
+        let s=&self.settings;
+        if !s.header_battery_cache_name.is_empty()&&s.header_battery_cache_at>0 {
+            let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs()).unwrap_or(0);
+            let age=duration_text(now.saturating_sub(s.header_battery_cache_at));
+            return Some((s.header_battery_cache_name.clone(),s.header_battery_cache_pct,false,format!("{age}前读取")));
+        }
+        None
+    }
+    /// 把当前无线设备读数写入顶栏缓存（只在名称/电量变化时落盘）。
+    fn cache_header_battery(&mut self,next:&[Device]) {
+        let pinned=|d:&Device|self.settings.bluetooth_pinned.contains(&d.id);
+        let mut candidates:Vec<&Device>=next.iter().filter(|d|d.connected&&d.battery.is_some()).collect();
+        candidates.sort_by_key(|d|!pinned(d));
+        let Some(d)=candidates.first() else {return};
+        let pct=d.battery.unwrap();
+        if self.settings.header_battery_cache_name!=d.name||self.settings.header_battery_cache_pct!=pct {
+            self.settings.header_battery_cache_name=d.name.clone();
+            self.settings.header_battery_cache_pct=pct;
+            self.settings.header_battery_cache_at=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs()).unwrap_or(0);
+            self.settings.save();
+        }
     }
     fn resident_value(&self,device:&Device)->bool {
         if let Some(level)=device.xbox_battery {

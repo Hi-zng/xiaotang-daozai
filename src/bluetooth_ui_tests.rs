@@ -54,6 +54,26 @@ fn wireless_resident_retains_order_on_ties_and_skips_disconnected_devices() {
     assert_eq!(h.app.wireless_resident().iter().map(|d|d.id.as_str()).collect::<Vec<_>>(),["device-2","device-0"]);
 }
 
+#[test]
+fn header_battery_prefers_pinned_wireless_then_cache_over_laptop() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    let mut devices=fixture();
+    devices[0].connected=false;
+    h.app.settings.bluetooth_resident_custom=true;
+    h.app.settings.bluetooth_pinned=vec!["device-0".into()];
+    h.app.wireless_devices=devices;
+    let (name,pct,_,note)=h.app.header_wireless_battery().unwrap();
+    assert_eq!((name.as_str(),pct),("耳机",82));
+    assert!(note.contains("未连接"));
+    h.app.wireless_devices.clear();
+    h.app.settings.header_battery_cache_name="HUAWEI FreeClip 2".into();
+    h.app.settings.header_battery_cache_pct=60;
+    h.app.settings.header_battery_cache_at=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()-2700;
+    let (name,pct,_,note)=h.app.header_wireless_battery().unwrap();
+    assert_eq!((name.as_str(),pct),("HUAWEI FreeClip 2",60));
+    assert!(note.contains("45 分钟"));
+}
+
 #[cfg(all(windows,feature="sdk-js"))]
 fn plugin_fixture(h:&mut H,cached:bool) {
     let now=chrono::Utc::now().to_rfc3339();
