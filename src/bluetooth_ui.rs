@@ -383,6 +383,12 @@ impl App {
         }
         selected
     }
+    /// 顶栏电量位改显无线设备：取常驻显示第一台有读数的设备（名称, 电量, 是否充电）。
+    pub(crate) fn header_wireless_battery(&self)->Option<(String,u8,bool)>{
+        self.wireless_resident().into_iter().find_map(|d|{
+            d.battery.map(|pct|(d.name.clone(),pct,charging(d,self.wireless_fx.get(&d.id))))
+        })
+    }
     fn resident_value(&self,device:&Device)->bool {
         if let Some(level)=device.xbox_battery {
             return self.settings.bluetooth_resident_style==0||level.segments()<=2;

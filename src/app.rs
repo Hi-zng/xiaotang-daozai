@@ -3536,7 +3536,7 @@ impl App {
         }
         let bell=self.notification_bell().is_some()&&!self.compact_notices();
         self.resident_power=(env.battery,env.charging);
-        let mut layout=Layout::new(self.settings.show_battery&&env.battery.is_some(),self.quota_bar_indices().len(),self.media.is_music()&&!bell,self.pomo.running,bell,self.pet_enabled(),self.weather_pill().is_some());
+        let mut layout=Layout::new(self.settings.show_battery&&(env.battery.is_some()||self.header_wireless_battery().is_some()),self.quota_bar_indices().len(),self.media.is_music()&&!bell,self.pomo.running,bell,self.pet_enabled(),self.weather_pill().is_some());
         let performance_bar=self.performance_on_bar();
         let performance_requested=self.performance_bar_enabled() && self.settings.performance_bar==crate::performance::BarStyle::Custom;
         let performance_visible=!env.fullscreen_hidden && !env.screen_locked &&
@@ -5819,7 +5819,8 @@ impl App {
         let m = anim::ease_in_out(smoothstep(0.0, 0.85, p));
         let (shown_clock, _, shown_date) = shown_time(env);
         let clock = self.settings.clock_text(shown_clock);
-        let show_battery=self.settings.show_battery && env.battery.is_some();
+        let wireless_battery=self.header_wireless_battery();
+        let show_battery=self.settings.show_battery && (env.battery.is_some() || wireless_battery.is_some());
 
         // 顶栏终点布局：[电池][日期][时钟] 作为一组整体居中
         let date_w = base.text_w(shown_date, size::DATE, W::Regular);
@@ -5854,7 +5855,15 @@ impl App {
         // 电池：位置/大小连续插值
         let bk = lerp(1.0, 0.8*fit, m);
         let bpos = (lerp(pb.0, hb.0, m), lerp(pb.1, hb.1, m));
-        if show_battery {paint::battery(&base.faded(lerp(layout.clearance(bar::BATTERY),1.0,m)), bpos.0, bpos.1, env.battery, env.charging, bk);}
+        if show_battery {
+            // 电量位优先无线设备（耳机等），没有读数时回退电脑电量；悬停提示区分来源。
+            let (pct,charging)=match &wireless_battery{Some((_,pct,charging))=>(Some(*pct),*charging),None=>(env.battery,env.charging)};
+            paint::battery(&base.faded(lerp(layout.clearance(bar::BATTERY),1.0,m)), bpos.0, bpos.1, pct, charging, bk);
+            if let Some((name,pct,_))=&wireless_battery {
+                let hit=base.hit(bpos.0-11.0,bpos.1-11.0,22.0,22.0,"header-wireless-battery");
+                let _=crate::quota_ui::bar_tooltip(hit,format!("{name} · {pct}%"));
+            }
+        }
 
         // 时钟：两个字号沿同一路径交叉淡化，避免逐帧换字号
         let cpos = (lerp(pcx, hc, m), lerp(21.0, 23.0, m));
