@@ -1185,7 +1185,7 @@ pub struct App {
     /// music page full-island cover tint strength 0..1 (fades in/out on page switch)
     cover_tint_a:f32,
     /// volume wheel remainder in points (40 points = one notch = 2%)
-    volume_wheel_acc:f32,
+    pub(crate) volume_wheel_acc:f32,
     screen:Option<Rect>,
     horizontal_width: f32,
     pub(crate) settings_focus_requested:bool,
@@ -3714,55 +3714,32 @@ impl App {
         let hit = if click_strip && !self.open {self.last_island}
             else if side {self.side_hit_rect(win,p_prev,self.page_height.pos).translate(offset)} else {orient(self.hit_rect(cx, top, p_prev))};
         self.last_hit=hit;
-        // 半透明歌词条：避让时不收成细线，歌词条大幅透明且点击穿透到下层应用；
-        // 只有移到岛最上边缘（底部停靠为最下边缘）才恢复命中，在该边缘右键双击展开。
+        // 浏览器避让歌词条：平时黑色显示；鼠标移到岛上变半透明且整岛真穿透
+        // （WS_EX_TRANSPARENT，点击落到后面应用）；左右键一起按下展开。
         let ghost=self.ghost_lyrics_active() && self.notice.is_none() && self.notification_bell().is_none() && self.position_drag.is_none();
-        let ghost_edge=ghost.then(||{
-            let edge=12.0;
-            if self.dock()==model::Dock::Bottom {
-                Rect::from_min_max(Pos2::new(hit.left(),(hit.bottom()-edge).max(hit.top())),hit.max)
-            } else {
-                Rect::from_min_max(hit.min,Pos2::new(hit.right(),(hit.top()+edge).min(hit.bottom())))
-            }
-        });
-        let ghost_edge_hovered=ghost_edge.zip(env.cursor).is_some_and(|(r,c)|r.contains(c));
-        // 上边缘右键双击展开（左键双击不展开，避免和浏览器标签栏操作冲突）。
-        // egui 的 double_clicked 只认主键，右键双击自己按系统双击间隔约 500ms 判定；
-        // 边缘命中时 click_through 已关，右键落在本窗口，不会弹浏览器右键菜单。
-        let ghost_double_clicked={
-            let mut double=false;
-            // 窗口穿透时 egui 可能收不到右键事件（事件落到浏览器），再用全局按键状态
-            // 轮询兜底：边缘区内右键按下沿同样计数，与 egui 事件按 150ms 去重。
+        let ghost_hovered=ghost && env.cursor.is_some_and(|c|hit.contains(c));
+        let ghost_both_clicked={
+            // 穿透态窗口收不到点击，左右键同按走全局按键状态轮询；
+            // egui 事件作兜底（非穿透帧）。同按只触发一次，两键都松开才复位。
             #[cfg(windows)]
-            let polled_pressed={
-                let down=unsafe{windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(
-                    windows::Win32::UI::Input::KeyboardAndMouse::VK_RBUTTON.0 as i32)<0};
-                let pressed=down && !self.ghost_right_down;
-                self.ghost_right_down=down;
-                pressed
+            let polled_both=unsafe{
+                use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState,VK_LBUTTON,VK_RBUTTON};
+                GetAsyncKeyState(VK_LBUTTON.0 as i32)<0 && GetAsyncKeyState(VK_RBUTTON.0 as i32)<0
             };
             #[cfg(not(windows))]
-            let polled_pressed=false;
-            if ghost_edge_hovered
-                && (polled_pressed || ui.ctx().input(|i|i.pointer.button_pressed(egui::PointerButton::Secondary))) {
-                if let Some(pos)=env.cursor {
-                    match self.ghost_right_press {
-                        Some((t,_)) if env.t-t<0.15 => {}
-                        Some((t,p)) if env.t-t<=0.65 && p.distance(pos)<=12.0 => {
-                            double=true;
-                            self.ghost_right_press=None;
-                        }
-                        _ => self.ghost_right_press=Some((env.t,pos)),
-                    }
-                }
-            }
-            if !ghost {self.ghost_right_press=None;}
-            double
+            let polled_both=false;
+            let egui_both=ui.ctx().input(|i|i.pointer.primary_down() && i.pointer.secondary_down());
+            let both=polled_both || egui_both;
+            let fire=ghost_hovered && both && !self.ghost_right_down;
+            if both {self.ghost_right_down=true;}
+            else if !polled_both && !egui_both {self.ghost_right_down=false;}
+            if !ghost {self.ghost_right_down=false;}
+            fire
         };
         let page_before=self.page;
         let previous_menu=self.shelf_menu_rect.take();
         let over_bridge=self.taskbar_bridge(win,self.last_island).zip(env.cursor).is_some_and(|(r,c)|r.contains(c));
-        let inside = !env.fullscreen_hidden && !env.screen_locked && env.cursor.is_some_and(|c| hit.contains(c) || over_bridge || previous_menu.is_some_and(|r|r.contains(c))) && (!ghost || ghost_edge_hovered);
+        let inside = !env.fullscreen_hidden && !env.screen_locked && env.cursor.is_some_and(|c| hit.contains(c) || over_bridge || previous_menu.is_some_and(|r|r.contains(c))) && !ghost;
         let can_keep_hover = !env.fullscreen_hidden && !env.screen_locked && self.position_drag.is_none();
         // 翻页和列表滚动会消耗滚轮增量，必须在处理它们之前记录手动输入。
         let hover_enabled=self.settings.hover_switch_pages && can_keep_hover;
@@ -4061,7 +4038,7 @@ impl App {
         if let Some(wait)=self.tick_follow(env,was_hidden) {ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));}
         let alpha=self.follow.alpha(env.t);
         if alpha<1.0 {ui.multiply_opacity(alpha);}
-        let ghost_target=if ghost && !self.open {
+        let ghost_target=if ghost && !self.open && ghost_hovered {
             self.settings.ghost_lyrics_opacity.clamp(5,90) as f32/100.0
         } else {1.0};
         self.ghost_alpha=anim::approach(self.ghost_alpha,ghost_target,10.0,dt);
@@ -4466,7 +4443,7 @@ impl App {
             self.expand_page();
             ctx.request_repaint();
         }
-        if ghost_double_clicked && !self.open && !hotkey_closed {
+        if ghost_both_clicked && !self.open && !hotkey_closed {
             self.hover_lock=false;
             self.leave_since=None;
             self.expand_page();
@@ -4637,12 +4614,7 @@ impl App {
         } else { repaint_after };
         cmds.append(&mut self.pending);
         let next_hit=if ghost_out {
-            let edge=12.0;
-            if dock==model::Dock::Bottom {
-                Rect::from_min_max(Pos2::new(panel.left(),(panel.bottom()-edge).max(panel.top())),panel.max)
-            } else {
-                Rect::from_min_max(panel.min,Pos2::new(panel.right(),(panel.top()+edge).min(panel.bottom())))
-            }
+            panel
         } else if click_strip && !self.open {panel}
             else if side {self.side_hit_rect(win,self.progress(),self.page_height.pos).translate(offset)} else {orient(self.hit_rect(cx,top,self.progress()))};
         #[cfg(feature="sdk-js")]
@@ -4693,8 +4665,7 @@ impl App {
         };
         #[cfg(not(all(windows, feature="sdk-js")))]
         let file_drop_zone = shelf_drop_zone();
-        let ghost_edge_hovered_out=ghost_out && env.cursor.is_some_and(|c|next_hit.contains(c));
-        FrameOut {
+                FrameOut {
             geometry_transitioning,
             region: rel(floating_toast.into_iter().chain(self.shelf_menu_rect.map(|r|r.union(r + ctx.style().visuals.popup_shadow.margin()).expand(1.0 / ctx.pixels_per_point()))).fold(region,Rect::union).intersect(ui.max_rect())),
             // 换屏淡出、淡入时细线随不透明度消失，系统模糊底板不能单独留在原处。
@@ -4708,8 +4679,8 @@ impl App {
             page_scroll_area:self.page_scroll_area.or(canvas_scroll).map(rel),
             strip_hover_area:strip_hover_area.filter(|_|(minimal_strip || ghost_out) && !self.open).map(rel),
             watch_outside_hover:opening_area_hovered && !inside || self.open && (over_bridge || self.t<self.touch_hold_until || self.t<self.touch_recent_until),
-            click_through: (minimal_strip && !click_strip || ghost_out && !ghost_edge_hovered_out) && !self.open && self.position_drag.is_none(),
-            notice_hit:notice_shape.into_iter().chain(notice_details).chain(messenger_rect).chain(self.shelf_menu_rect).reduce(|a,b|a.union(b)).map(rel),
+            click_through: (minimal_strip && !click_strip || ghost_out) && !self.open && self.position_drag.is_none(),
+            notice_hit:if ghost_out {None} else {notice_shape.into_iter().chain(notice_details).chain(messenger_rect).chain(self.shelf_menu_rect).reduce(|a,b|a.union(b)).map(rel)},
             top_bar_notice:top_bar_notice.into_iter().chain(notice_details.map(|r|r.intersect(ui.max_rect()))).filter(|r|r.is_positive()).reduce(|a,b|a.union(b)).map(rel),
             file_drop_zone,
             expanded: self.open,

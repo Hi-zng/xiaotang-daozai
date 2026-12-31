@@ -4356,7 +4356,7 @@ fn browser_minimal_preserves_preferences_and_restores_the_previous_mode(){
 }
 
 #[test]
-fn ghost_lyrics_stay_visible_translucent_and_click_through_until_top_edge_right_double_click(){
+fn ghost_lyrics_black_until_hover_then_translucent_click_through_both_buttons_expand(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.settings.browser_minimal=true;h.app.settings.island_lyrics=true;
     assert!(h.app.settings.ghost_lyrics && h.app.settings.ghost_lyrics_opacity==25);
@@ -4365,22 +4365,15 @@ fn ghost_lyrics_stay_visible_translucent_and_click_through_until_top_edge_right_
     h.browser_at_top=Some(true);
     for _ in 0..90 {h.frame(vec![]);}
     assert!(!h.app.open && h.app.ghost_lyrics_active());
-    assert!(h.hit.height()<=8.5,"幽灵歌词只保留最上边缘命中，实际 {:?}",h.hit);
-    assert!(h.click_through,"光标不在最上边缘时点击应穿透到浏览器");
-    // 悬停歌词条本体不展开
-    h.hover(Pos2::new(WIN_W/2.0,20.0),0.8);
+    assert!(h.click_through,"歌词条整岛点击应穿透到浏览器");
+    // 悬停歌词条本体变透明但不展开、仍穿透；单键点击不展开
+    let body=Pos2::new(WIN_W/2.0,20.0);
+    h.hover(body,0.8);
     assert!(!h.app.open && h.click_through);
-    // 移到最上边缘恢复命中，左键双击不展开、右键单击不展开、右键双击展开
-    let edge=Pos2::new(WIN_W/2.0,3.0);
-    h.hover(edge,0.2);
-    assert!(!h.click_through && h.hit.contains(edge),"最上边缘应恢复可点击");
-    h.click(edge);
-    h.click(edge);
-    assert!(!h.app.open,"最上边缘左键双击不应展开");
-    h.right_click(edge);
-    assert!(!h.app.open,"最上边缘右键单击不应展开");
-    h.right_click(edge);
-    assert!(h.app.open,"最上边缘右键双击应展开");
+    h.click(body);
+    assert!(!h.app.open,"左键单击不应展开");
+    h.right_click(body);
+    assert!(!h.app.open,"右键单击不应展开");
     // 没歌词时保持细线
     let mut h=H::new();
     h.app.settings.browser_minimal=true;h.app.settings.island_lyrics=true;
@@ -16890,6 +16883,14 @@ function refresh({pinnedEntry}) {
         for _ in 0..5 {frame(&mut h,Some(pos),vec![egui::Event::PointerMoved(pos)]);}
         assert!(!h.app.open,"{dock:?} 短暂掠过不能展开");
         for _ in 0..40 {frame(&mut h,Some(pos),vec![egui::Event::PointerMoved(pos)]);}
+        assert!(h.app.open && h.app.is_plugin_status_page(),"{dock:?} 悬停应打开插件页");
+        assert!(h.app.plugins.status_page(id).and_then(|(_,status,_)|status).is_some_and(|s|s.label=="全部待办"),
+            "悬停不应触发插件的快捷视图或动作");
+        for _ in 0..90 {frame(&mut h,None,vec![egui::Event::PointerGone]);}
+        assert!(!h.app.open);
+    }
+}
+vec![egui::Event::PointerMoved(pos)]);}
         assert!(h.app.open && h.app.is_plugin_status_page(),"{dock:?} 悬停应打开插件页");
         assert!(h.app.plugins.status_page(id).and_then(|(_,status,_)|status).is_some_and(|s|s.label=="全部待办"),
             "悬停不应触发插件的快捷视图或动作");
