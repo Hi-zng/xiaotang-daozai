@@ -125,10 +125,7 @@ impl App {
         // 封面取色：强调色跟随封面主色（fluid tint 已做饱和/明度钳制并平滑过渡），
         // 无封面时 tint 为标题哈希淡色；开关关则保持原白。
         let cover_accent=self.settings.music_cover_color.then(||self.fluid.tint_color(0.55));
-        if let Some(accent)=cover_accent {
-            // 背景同色相压暗版晕染：整页很淡一层，不抢文字对比。
-            c.fill(30.0,6.0,361.0,128.0,18.0,Color32::from_rgba_unmultiplied(accent.r(),accent.g(),accent.b(),26));
-        }
+        // 内外框同色：整岛底色已由 app.rs 全岛染色，内层不再单独晕染。
         let glass_gpu=c.live && self.glass_controls_ready();
         let ctx=c.ui.ctx().clone();
         let playing_t=ctx.animate_bool_with_time(egui::Id::new("np-playing"),np.playing,0.22);
@@ -257,10 +254,12 @@ impl App {
         let volume_button=volume_button.on_hover_text(hint);
         if c.live {
             if volume_button.clicked(){self.music_volume_open=!self.music_volume_open;}
-            if volume_button.hovered(){
+            // 用按钮矩形判悬停，避免上层控件抢走 hovered 导致滚轮不生效。
+            let pointer=c.ui.ctx().pointer_hover_pos();
+            if pointer.is_some_and(|p|volume_button.rect.contains(p)){
                     let delta=c.ui.ctx().input(|i|i.raw_scroll_delta.y);
-                    if delta.abs()>0.5 {
-                        self.change_music_volume(Transport::SetVolume((volume as f32+delta/120.0*2.0).round().clamp(0.0,100.0) as u32),cmds);
+                    if let Some(v)=self.volume_wheel_target(volume,delta){
+                        self.change_music_volume(Transport::SetVolume(v),cmds);
                     }
             }
         }
@@ -295,6 +294,18 @@ impl App {
 
     /// 音乐页音量直接控制 Windows 系统主音量，与任务栏/键盘同步；
     /// 本地先乐观更新显示，采样回读在 quiet 期后接管，避免滚轮数字跳回。
+    /// 滚轮增量换算：egui 一格滚轮 raw_scroll_delta 约 40 点（line_scroll_speed），
+    /// 旧公式 delta/120*2 一格只有 0.67、取整后音量不变。按 40 点一格=2% 累积余量。
+    fn volume_wheel_target(&mut self,volume:u32,delta:f32)->Option<u32>{
+        if delta.abs()<0.5 {return None;}
+        if self.volume_wheel_acc*delta<0.0 {self.volume_wheel_acc=0.0;}
+        self.volume_wheel_acc+=delta;
+        let steps=(self.volume_wheel_acc/40.0).trunc();
+        if steps==0.0 {return None;}
+        self.volume_wheel_acc-=steps*40.0;
+        Some((volume as f32+steps*2.0).clamp(0.0,100.0) as u32)
+    }
+
     fn change_music_volume(&mut self,command:Transport,cmds:&mut Vec<Cmd>){
         let (volume,muted)=self.volume_ui.unwrap_or((0,false));
         match command{
@@ -353,7 +364,7 @@ impl App {
             }
         }else if popup.live && panel.contains(ctx.pointer_hover_pos().unwrap_or(Pos2::ZERO)) {
             let delta=ctx.input(|i|i.raw_scroll_delta.y);
-            if delta.abs()>0.5{command=Some(Transport::SetVolume((volume as f32+delta/120.0*2.0).round().clamp(0.0,100.0) as u32));}
+            if let Some(v)=self.volume_wheel_target(volume,delta){command=Some(Transport::SetVolume(v));}
         }
         let mute=popup.hit(353.0,82.0,28.0,20.0,"m-volume-mute").on_hover_text(if muted{crate::tr!("恢复系统音量", "Unmute system volume")}else{crate::tr!("静音系统音量，保留当前音量", "Mute system volume and keep the level")});
         let (hover,press)=popup.hover_t(&mute);

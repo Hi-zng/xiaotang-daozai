@@ -1184,6 +1184,8 @@ pub struct App {
     fluid_title:String,
     /// music page full-island cover tint strength 0..1 (fades in/out on page switch)
     cover_tint_a:f32,
+    /// volume wheel remainder in points (40 points = one notch = 2%)
+    volume_wheel_acc:f32,
     screen:Option<Rect>,
     horizontal_width: f32,
     pub(crate) settings_focus_requested:bool,
@@ -1483,7 +1485,7 @@ impl App {
             settings_plugin:None,
             #[cfg(windows)]
             island_hotkey_error: false,
-            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, ghost_alpha:1.0, ghost_content_alpha:1.0, ghost_right_press:None, ghost_right_down:false, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), cover_tint_a:0.0, screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
+            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, ghost_alpha:1.0, ghost_content_alpha:1.0, ghost_right_press:None, ghost_right_down:false, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), cover_tint_a:0.0, volume_wheel_acc:0.0, screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, message_light: Default::default(), notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), qq_order:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             #[cfg(windows)]
@@ -4202,11 +4204,11 @@ impl App {
         let surface_motion = animated_surface && !env.screen_locked && !env.fullscreen_hidden
             && bar::animations_enabled();
         let _body_slot = (!self.glassy()).then(|| self.paint_body(&body_painter, body, flare, flare_h, radius, feather));
-        // music page: tint the whole island (frame, header, bottom nav) with cover color,
-        // one shade deeper than the inner card so layers stay distinct; content paints above.
+        // music page: tint the whole island (frame, header, bottom nav) with cover color;
+        // same color as the inner card (no separate inner wash), content paints above.
         if self.cover_tint_a>0.003 && !ghost && embed<0.5 {
             let t=self.fluid.tint_now();
-            let deep=|v:f32| (v*0.42*255.0).clamp(0.0,255.0) as u8;
+            let deep=|v:f32| (v*0.58*255.0).clamp(0.0,255.0) as u8;
             let alpha=(self.cover_tint_a*0.94*255.0).round() as u8;
             let col=Color32::from_rgba_unmultiplied(deep(t[0]),deep(t[1]),deep(t[2]),alpha);
             if pill {
