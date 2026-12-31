@@ -1058,7 +1058,7 @@ fn connect_inner(ctx:eframe::egui::Context,filter:crate::messenger::Notification
                     if let Some(old)=baseline.unchanged_other(number,created){current.insert(number,old);continue;}
                     let known=baseline.previous.as_ref().and_then(|old|old.get(&number)).filter(|old|old.created==created).and_then(|old|old.client);
                     let (app,id)=notification_identity(&n,number,created,known);
-                    // 普通任务栏提醒不读取微信正文。专用订阅只匹配明确的微信应用标识。
+                    // 微信正文只在连接通知+显示正文+微信提醒全开时放行（toast_suppression 决定）；专用订阅只匹配明确的微信应用标识。
                     let client=crate::messenger::Messenger::from_notification_id(&id);
                     if !filter.allows(&id) || crate::messenger::suppresses_toast(&app,&id,worker_mask.load(std::sync::atomic::Ordering::Relaxed)){current.insert(number,ToastVersion::new(created,client,None));continue;}
                     let tracked=client.is_some();
@@ -1087,7 +1087,7 @@ fn connect_inner(ctx:eframe::egui::Context,filter:crate::messenger::Notification
                 for (app,id,body,target,choices) in messages {
                     if !send(Incoming::Message(app,id,body,target,choices)){return Ok(());}
                 }
-                let status=match filter{crate::messenger::NotificationFilter::Only(client)=>crate::tr!("仅监听 {} · {channels}", "Listening to {} only · {channels}";client.name()),crate::messenger::NotificationFilter::All=>crate::tr!("正在监听 Windows 通知 · 当前可见 {count} 条\n{channels}", "Listening to Windows notifications · Visible: {count}\n{channels}";)};
+                let status=match filter{crate::messenger::NotificationFilter::Only(client)=>crate::tr!("仅监听 {} · {channels}", "Listening to {} only · {channels}";client.name()),crate::messenger::NotificationFilter::All|crate::messenger::NotificationFilter::QqAndWechat=>crate::tr!("正在监听 Windows 通知 · 当前可见 {count} 条\n{channels}", "Listening to Windows notifications · Visible: {count}\n{channels}";)};
                 if status!=last_status {
                     if !send(if scoped { Incoming::Listening } else { Incoming::Status(status.clone()) }){return Ok(());}
                     last_status=status;

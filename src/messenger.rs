@@ -102,8 +102,14 @@ pub fn taskbar_client(app:&str,id:&str)->Option<Messenger>{
     })
 }
 
+/// 微信正文预览：连接系统通知 + 显示正文 + 微信提醒全开时，放行微信 Windows toast，
+/// 正文进岛仔提醒；任务栏闪动继续负责未读状态与点击打开账号。任一关则不读正文。
+pub fn wechat_toast_preview(settings:&Settings)->bool{
+    settings.notifications && settings.read_notifications && settings.notification_preview && settings.wechat_notifications
+}
 pub fn toast_suppression(settings:&Settings)->u8{
-    Messenger::ALL.into_iter().filter(|client|client.adapter().capture==Capture::Taskbar && (*client==Messenger::Wechat || (client.adapter().enabled)(settings)))
+    Messenger::ALL.into_iter().filter(|client|client.adapter().capture==Capture::Taskbar
+        && (*client==Messenger::Wechat && !wechat_toast_preview(settings) || *client!=Messenger::Wechat && (client.adapter().enabled)(settings)))
         .fold(0,|mask,client|mask|(1<<(client as u8)))
 }
 pub fn suppresses_toast(app:&str,id:&str,mask:u8)->bool{
@@ -111,10 +117,18 @@ pub fn suppresses_toast(app:&str,id:&str,mask:u8)->bool{
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum NotificationFilter {All,Only(Messenger)}
+pub enum NotificationFilter {All,Only(Messenger),QqAndWechat}
 impl NotificationFilter {
-    pub fn for_settings(settings:&Settings)->Self{if settings.qq_only{Self::Only(Messenger::Qq)}else{Self::All}}
-    pub fn allows(self,id:&str)->bool{match self{Self::All=>true,Self::Only(client)=>Messenger::from_notification_id(id)==Some(client)}}
+    pub fn for_settings(settings:&Settings)->Self{
+        // qq_only 时微信正文预览单独放行：用户开了微信提醒+正文，微信 toast 不该被 QQ-only 滤掉。
+        if settings.qq_only && wechat_toast_preview(settings){Self::QqAndWechat}
+        else if settings.qq_only{Self::Only(Messenger::Qq)}else{Self::All}
+    }
+    pub fn allows(self,id:&str)->bool{match self{
+        Self::All=>true,
+        Self::Only(client)=>Messenger::from_notification_id(id)==Some(client),
+        Self::QqAndWechat=>matches!(Messenger::from_notification_id(id),Some(Messenger::Qq|Messenger::Wechat)),
+    }}
 }
 
 /// 来源和原始窗口必须一起保留，未知账号不能在点击时绑定到剩余客户端。

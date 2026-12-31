@@ -739,6 +739,9 @@ impl App {
         let pending=self.pending_messengers.iter().any(|old|old.source==client && old.pid==unread.pid);
         self.mark_messenger(client,unread.pid,unread.window);
         if pending{return;}
+        // 微信 toast 已先到并带正文：闪动只补未读状态，不再弹通用提醒。
+        if client==crate::app::Messenger::Wechat
+            && self.alerts.iter().chain(self.notice.iter()).any(|a|matches!(&a.source,AlertSource::External(id) if id=="WeChat")){return;}
         self.notification_bell_at=self.t;self.notification_bell_until=self.t+4.5;
         self.enqueue_alert(Alert{source:AlertSource::Messenger(client),title:client.name().into(),body:format!("有新消息 · 请到{}查看",client.name()),page:usize::MAX,at:self.t,duration:4.5,bluetooth:None,meeting:None,unread:Some(unread)},false);
     }
@@ -750,7 +753,8 @@ impl App {
     pub fn receive_notification_from(&mut self,app:String,id:String,body:String,unread:Option<crate::app::Unread>){
         if !self.settings.read_notifications || id.is_empty() || !crate::messenger::NotificationFilter::for_settings(&self.settings).allows(&id){return;}
         if crate::messenger::suppresses_toast(&app,&id,crate::messenger::toast_suppression(&self.settings)){return;}
-        let client=crate::app::Messenger::from_notification_id(&id).filter(|client|client.adapter().capture==crate::messenger::Capture::SystemToast);
+        let client=crate::app::Messenger::from_notification_id(&id).filter(|client|client.adapter().capture==crate::messenger::Capture::SystemToast
+            || *client==crate::app::Messenger::Wechat && crate::messenger::wechat_toast_preview(&self.settings));
         let id=client.map(|client|client.adapter().notification_id.to_string()).unwrap_or(id);
         // 岛仔自己发出的系统提醒会被通知中心回传；已在历史里的同一内容不再入队，避免重复显示。
         if crate::messenger::Messenger::from_notification_id(&id).is_none() &&
@@ -768,6 +772,18 @@ impl App {
             if let Some(code)=crate::otp::extract("",&text,&[]) {text=crate::mail_privacy::mask(&text,&code.text);}
             text
         }else{crate::tr!("收到新通知 · 内容已隐藏", "New notification · Preview hidden").into()};
+        // 微信两路合并：任务栏闪动先建的通用提醒只补正文，不重复响铃、不弹第二条。
+        if client==Some(crate::app::Messenger::Wechat) {
+            let generic=self.alerts.iter_mut().chain(self.notice.iter_mut())
+                .find(|a|a.source==AlertSource::Messenger(crate::app::Messenger::Wechat));
+            if let Some(alert)=generic {
+                alert.body=body;
+                if alert.unread.is_none(){alert.unread=unread;}
+                return;
+            }
+            // 同一正文的重复 toast 不重复提醒。
+            if self.alerts.iter().chain(self.notice.iter()).any(|a|a.source==AlertSource::External(id.clone()) && a.body==body){return;}
+        }
         self.enqueue_alert(Alert{source:AlertSource::External(id),title,body,page:usize::MAX,at:self.t,duration,bluetooth:None,meeting:None,unread},false);
     }
     pub fn reveal_messenger_notice(&mut self,unread:crate::app::Unread){
@@ -4420,7 +4436,7 @@ impl App {
                         let mut open_connect=false;
                         settings_card(ui,|ui|{
                             ui.add_enabled_ui(master,|ui|{
-                                settings_search_focus::row(ui, Target::WeChat, |ui| setting_row(ui,crate::tr!("微信", "WeChat"),crate::tr!("根据任务栏闪动提醒，不读取联系人或聊天正文", "Detects taskbar flashes without reading contacts or messages"),&mut self.settings.wechat_notifications));
+                                settings_search_focus::row(ui, Target::WeChat, |ui| setting_row(ui,crate::tr!("微信", "WeChat"),crate::tr!("任务栏闪动提醒未读；连接系统通知并显示正文时，微信通知正文也会显示", "Taskbar flashes for unread; WeChat notification text also shows when system notifications and preview are on"),&mut self.settings.wechat_notifications));
                                 if self.settings.wechat_notifications {
                                     use crate::model::{WechatWakeMethod,KeyCombination};
                                     ui.horizontal(|ui|{ui.add_space(22.0);ui.vertical(|ui|{
@@ -4468,7 +4484,7 @@ impl App {
                                         } else if ui.button(crate::tr!("连接…", "Connect…")).clicked(){open_connect=true;}
                                     });
                                 }));
-                                settings_search_focus::row(ui, Target::NotificationText, |ui| sub(ui,crate::tr!("显示通知正文", "Show Notification Text"),crate::tr!("适用于 QQ、Windows 通知和本机接入；屏幕共享时建议关闭", "Applies to QQ, Windows notifications, and local integrations. Turn off when sharing your screen."),&mut self.settings.notification_preview));
+                                settings_search_focus::row(ui, Target::NotificationText, |ui| sub(ui,crate::tr!("显示通知正文", "Show Notification Text"),crate::tr!("适用于 QQ、微信、Windows 通知和本机接入；屏幕共享时建议关闭", "Applies to QQ, Windows notifications, and local integrations. Turn off when sharing your screen."),&mut self.settings.notification_preview));
                                 settings_control_row_right(ui,crate::tr!("外部通知时长","Banner duration"),|ui|{
                                     settings_segmented(ui,&mut self.settings.notification_duration_ds,&[
                                         (45,crate::tr!("4.5 秒","4.5 s")),(80,crate::tr!("8 秒","8 s")),(120,crate::tr!("12 秒","12 s"))

@@ -4591,6 +4591,9 @@ impl App {
             else if ambient || surface_motion && (inside || self.open) {Duration::from_secs_f64(1.0/30.0)}
             else if surface_motion {Duration::from_millis(50)}
             else {Duration::from_secs_f64(if pet_visible{if self.pet.state==PetState::Sleeping{0.1}else{0.05}}else{1.0})};
+        // ghost 态必须高频轮询光标边缘与右键状态：空闲重绘若拖到 1 秒，
+        // 用户移到边缘双击时 click_through 还没关、右键全落到浏览器，展开失效。
+        let repaint_after=if ghost {repaint_after.min(Duration::from_millis(33))} else {repaint_after};
         let repaint_after=repaint_after
             .min(hover_wait.map_or(Duration::MAX,Duration::from_secs_f64))
             .min(canvas_repaint.unwrap_or(std::time::Duration::MAX))
@@ -6819,7 +6822,7 @@ impl App {
             self.media_anchor = (m.title.clone(), m.position, env.t, m.playing);
         }
         let mut np = m.clone();
-        if self.media.source!=m.source || m.volume.is_none(){self.music_volume_open=false;}
+        
         if self.media.source!=m.source || self.t>=self.music_volume_quiet_until || m.volume.is_none() {
             self.music_volume_ui=m.volume;
         }

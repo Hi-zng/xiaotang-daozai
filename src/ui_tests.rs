@@ -3511,7 +3511,7 @@ fn music_skip_icons_leave_room_inside_buttons_without_shrinking_hit_areas() {
 }
 
 #[test]
-fn music_volume_popup_opens_and_mute_restores_the_selected_players_level(){
+fn music_volume_popup_controls_system_volume_and_mute(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
     h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),duration:120.0,volume:Some((60,false)),..Default::default()};
@@ -3521,26 +3521,24 @@ fn music_volume_popup_opens_and_mute_restores_the_selected_players_level(){
     assert!(h.app.music_volume_open);
     assert!(h.cmds.is_empty(),"打开浮条不应改变音量或静音");
     h.hover(H::local(367.0,92.0),0.2);h.click(H::local(367.0,92.0));
-    assert!(h.cmds.contains(&crate::app::Cmd::MusicVolume(crate::smtc::Transport::SetMute(true),"QQMusic.exe".into())));
-    assert!(!h.cmds.contains(&crate::app::Cmd::ToggleMute));
-    assert_eq!(h.app.music_volume_ui,Some((60,true)));
-    assert_eq!(h.app.volume_ui,Some((45,false)));
+    assert!(h.cmds.contains(&crate::app::Cmd::ToggleMute),"静音改系统主音量");
+    assert_eq!(h.app.volume_ui,Some((45,true)));
     h.click(H::local(367.0,92.0));
-    assert_eq!(h.app.music_volume_ui,Some((60,false)),"恢复时沿用静音前的音量");
-    assert!(h.cmds.contains(&crate::app::Cmd::MusicVolume(crate::smtc::Transport::SetMute(false),"QQMusic.exe".into())));
+    assert_eq!(h.app.volume_ui,Some((45,false)),"恢复时沿用静音前的系统音量");
 }
 
 #[test]
 fn music_volume_popup_slider_unmutes_and_scrolls_without_changing_pages(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),volume:Some((60,true)),..Default::default()};
+    h.app.volume_ui=Some((60,true));
     h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.click(H::local(367.0,118.0));h.hover(H::local(367.0,53.5),0.2);
     h.click(H::local(367.0,53.5));
-    assert_eq!(h.app.music_volume_ui,Some((50,false)));
-    assert!(h.cmds.contains(&crate::app::Cmd::MusicVolume(crate::smtc::Transport::SetVolume(50),"QQMusic.exe".into())));
-    h.wheel(120.0);assert_eq!(h.app.music_volume_ui,Some((54,false)));assert_eq!(h.app.page,0);
-    h.click(H::local(367.0,32.0));assert_eq!(h.app.music_volume_ui,Some((100,false)));
-    h.click(H::local(367.0,75.0));assert_eq!(h.app.music_volume_ui,Some((0,false)));
+    assert_eq!(h.app.volume_ui,Some((50,false)));
+    assert!(h.cmds.contains(&crate::app::Cmd::SetVolume(50)));
+    h.wheel(120.0);assert_eq!(h.app.volume_ui,Some((52,false)),"滚轮每格2%");assert_eq!(h.app.page,0);
+    h.click(H::local(367.0,32.0));assert_eq!(h.app.volume_ui,Some((100,false)));
+    h.click(H::local(367.0,75.0));assert_eq!(h.app.volume_ui,Some((0,false)));
     h.click(H::local(387.0,68.0));assert_eq!(h.app.page,0,"浮条遮挡部分不能穿透触发翻页");
     h.click(H::local(387.0,18.0));assert!(!h.app.settings_open,"浮条遮挡部分不能穿透打开设置");
 }
@@ -3553,7 +3551,7 @@ fn music_volume_popup_closes_on_escape_outside_click_source_change_and_collapse(
     h.frame(vec![egui::Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);
     assert!(!h.app.music_volume_open);assert!(h.app.open,"Esc 只关闭浮条，保留音乐面板");
     h.click(H::local(367.0,118.0));h.click(H::local(180.0,45.0));assert!(!h.app.music_volume_open);
-    h.click(H::local(367.0,118.0));h.media.source="cloudmusic.exe".into();h.frame(vec![]);assert!(!h.app.music_volume_open);
+    h.click(H::local(367.0,118.0));h.media.source="cloudmusic.exe".into();h.frame(vec![]);assert!(h.app.music_volume_open,"系统音量浮条不随播放器切换关闭");h.click(H::local(180.0,45.0));assert!(!h.app.music_volume_open);
     h.click(H::local(367.0,118.0));h.app.show_page(1);assert!(!h.app.music_volume_open);
     h.app.show_page(0);h.hover(H::local(180.0,45.0),1.0);h.click(H::local(367.0,118.0));
     h.hover(Pos2::new(0.0,250.0),5.0);assert!(!h.app.music_volume_open);
@@ -3566,7 +3564,7 @@ fn music_volume_popup_gallery(){
     let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_MUSIC_VOLUME_PREVIEW").expect("需指定预览目录"));std::fs::create_dir_all(&dest).unwrap();
     for (name,muted,lyrics) in [("volume",false,false),("muted",true,false),("lyrics",false,true)] {
         let mut h=H::new();h.ctx.set_pixels_per_point(2.0);h.app.settings.pet=false;h.app.show_lyrics=lyrics;
-        h.media=crate::smtc::NowPlaying{source:"cloudmusic.exe".into(),title:"晴天".into(),artist:"周杰伦".into(),position:92.0,duration:269.0,volume:Some((62,muted)),..Default::default()};
+        h.media=crate::smtc::NowPlaying{source:"cloudmusic.exe".into(),title:"晴天".into(),artist:"周杰伦".into(),position:92.0,duration:269.0,volume:Some((62,muted)),..Default::default()};h.app.volume_ui=Some((62,muted));
         h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);
         if lyrics{h.app.set_lyrics("晴天","周杰伦",269.0,crate::lyrics::parse_lrc("[00:00]午后的阳光落在窗边\n[01:30]风把回忆吹向远方\n[01:40]慢慢走过这段时光"));}
         h.click(H::local(367.0,118.0));h.hover(H::local(330.0,112.0),0.25);
@@ -3580,17 +3578,16 @@ fn music_volume_popup_gallery(){
 }
 
 #[test]
-fn music_volume_wheel_and_player_switch_keep_system_volume_untouched(){
+fn music_volume_wheel_controls_system_volume_without_music_session(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),volume:Some((60,true)),..Default::default()};
     h.app.volume_ui=Some((45,false));h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.hover(H::local(367.0,118.0),0.2);h.wheel(120.0);
-    assert!(h.cmds.contains(&crate::app::Cmd::MusicVolume(crate::smtc::Transport::SetVolume(64),"QQMusic.exe".into())),"音量={:?} 命令={:?} 页={} 指针={:?}",h.app.music_volume_ui,h.cmds,h.app.page,h.cursor);
-    assert_eq!(h.app.music_volume_ui,Some((64,false)));
+    assert!(h.cmds.contains(&crate::app::Cmd::SetVolume(47)),"音量={:?} 命令={:?} 页={} 指针={:?}",h.app.volume_ui,h.cmds,h.app.page,h.cursor);
+    assert_eq!(h.app.volume_ui,Some((47,false)));
     h.media.source="cloudmusic.exe".into();h.media.volume=Some((22,false));h.frame(vec![]);
-    assert_eq!(h.app.music_volume_ui,Some((22,false)),"换播放器立即更新独立音量");
-    assert_eq!(h.app.volume_ui,Some((45,false)));
-    h.media.volume=None;h.cmds.clear();h.click(H::local(367.0,118.0));h.wheel(120.0);
-    assert!(h.cmds.is_empty(),"没有应用会话时不可回退到系统音量");
+    assert_eq!(h.app.volume_ui,Some((47,false)),"换播放器不改变系统音量显示");
+    h.media.volume=None;h.cmds.clear();h.wheel(120.0);
+    assert!(h.cmds.contains(&crate::app::Cmd::SetVolume(49)),"没有音乐会话时按钮也可用");
 }
 
 #[test]
@@ -11952,6 +11949,38 @@ fn wechat_notifications_work_without_toast_permission_and_stop_when_disabled(){
     h.app.settings.wechat_notifications=false;h.app.tick_alerts();assert!(h.app.notice.is_none());
     h.app.settings.wechat_notifications=true;h.app.settings.notifications=false;
     h.app.receive_wechat_reminder();assert!(h.app.alerts.is_empty());
+}
+
+#[test]
+fn wechat_toast_preview_merges_with_taskbar_flash_without_duplicates(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.frame(vec![]);
+    h.app.settings.notifications=true;h.app.settings.wechat_notifications=true;
+    h.app.settings.read_notifications=true;h.app.settings.notification_preview=true;h.app.settings.qq_only=true;
+    // 闪动先到：通用提醒；toast 后到只补正文，不弹第二条。
+    h.app.receive_wechat_reminder_from(42,7);h.app.tick_alerts();
+    assert_eq!(h.app.notice.as_ref().unwrap().body,"有新消息 · 请到微信查看");
+    h.app.receive_notification("微信".into(),"WeChat".into(),"张三：下午三点开会".into());
+    assert!(h.app.alerts.is_empty(),"toast 只补正文不重复提醒");
+    assert_eq!(h.app.notice.as_ref().unwrap().body,"张三：下午三点开会");
+    // 重复 toast 不重复提醒。
+    h.app.receive_notification("微信".into(),"WeChat".into(),"张三：下午三点开会".into());
+    assert!(h.app.alerts.is_empty());
+    // preview 关：toast 不读正文，闪动保持通用文案。
+    let mut h=H::new();h.frame(vec![]);
+    h.app.settings.notifications=true;h.app.settings.wechat_notifications=true;
+    h.app.settings.read_notifications=true;h.app.settings.notification_preview=false;
+    h.app.receive_notification("微信".into(),"WeChat".into(),"张三：秘密正文".into());
+    assert!(h.app.alerts.is_empty() && h.app.notice.is_none(),"preview 关不显示微信正文");
+    h.app.receive_wechat_reminder_from(42,7);h.app.tick_alerts();
+    assert_eq!(h.app.notice.as_ref().unwrap().body,"有新消息 · 请到微信查看");
+    // toast 先到：带正文提醒；闪动后到只补未读，不弹通用提醒。
+    let mut h=H::new();h.frame(vec![]);
+    h.app.settings.notifications=true;h.app.settings.wechat_notifications=true;
+    h.app.settings.read_notifications=true;h.app.settings.notification_preview=true;
+    h.app.receive_notification("微信".into(),"WeChat".into(),"李四：到了".into());h.app.tick_alerts();
+    assert_eq!(h.app.notice.as_ref().unwrap().body,"李四：到了");
+    h.app.receive_wechat_reminder_from(42,7);
+    assert!(h.app.alerts.is_empty(),"闪动后到不重复提醒");
 }
 
 #[test]

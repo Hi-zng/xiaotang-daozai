@@ -242,17 +242,17 @@ impl App {
         paint::play_pause(&play_card,210.5,y,if glassy {10.8}else{12.2},playing_t,ic);
         let (next,next_card)=btn(258.0,30.0,"m-next",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Next);
         paint::skip(&next_card.scaled(258.0,y,0.76),258.0,y,1.0,ic);
-        let (volume_button,volume_card)=btn(367.0,26.0,"m-volume",self.music_volume_ui.is_some(),#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Volume);
-        let (volume,muted)=self.music_volume_ui.unwrap_or((0,false));
-        paint::speaker(&volume_card.scaled(367.0,y,0.76),367.0,y,muted,if self.music_volume_ui.is_some(){ic}else{theme::GRAY});
-        let hint=if self.music_volume_ui.is_some(){crate::tr!("音乐应用音量 {volume}%{mute} · 点击展开 · 滚轮调节", "Music volume {volume}%{mute} · Click for controls · Scroll to adjust"; mute=if muted{crate::tr!("（已静音）", " (muted)")}else{""})}else{crate::tr!("暂无可调节的音乐音频会话", "No music session to adjust").into()};
+        let (volume_button,volume_card)=btn(367.0,26.0,"m-volume",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Volume);
+        let (volume,muted)=self.volume_ui.unwrap_or((0,false));
+        paint::speaker(&volume_card.scaled(367.0,y,0.76),367.0,y,muted,ic);
+        let hint=crate::tr!("系统音量 {volume}%{mute} · 点击展开 · 滚轮调节", "System volume {volume}%{mute} · Click for controls · Scroll to adjust"; mute=if muted{crate::tr!("（已静音）", " (muted)")}else{""});
         let volume_button=volume_button.on_hover_text(hint);
-        if c.live && self.music_volume_ui.is_some() {
+        if c.live {
             if volume_button.clicked(){self.music_volume_open=!self.music_volume_open;}
             if volume_button.hovered(){
                     let delta=c.ui.ctx().input(|i|i.raw_scroll_delta.y);
                     if delta.abs()>0.5 {
-                        self.change_music_volume(Transport::SetVolume((volume as f32+delta/120.0*4.0).round().clamp(0.0,100.0) as u32),cmds);
+                        self.change_music_volume(Transport::SetVolume((volume as f32+delta/120.0*2.0).round().clamp(0.0,100.0) as u32),cmds);
                     }
             }
         }
@@ -285,13 +285,25 @@ impl App {
         }
     }
 
+    /// 音乐页音量直接控制 Windows 系统主音量，与任务栏/键盘同步；
+    /// 本地先乐观更新显示，采样回读在 quiet 期后接管，避免滚轮数字跳回。
     fn change_music_volume(&mut self,command:Transport,cmds:&mut Vec<Cmd>){
-        let Some((volume,_))=self.music_volume_ui else{return;};
-        let next=match command{Transport::SetVolume(v)=>(v,false),Transport::SetMute(muted)=>(volume,muted),_=>return};
-        if self.music_volume_ui==Some(next){return;}
-        self.music_volume_ui=Some(next);
-        self.music_volume_quiet_until=self.t+0.9;
-        cmds.push(Cmd::MusicVolume(command,self.media.source.clone()));
+        let (volume,muted)=self.volume_ui.unwrap_or((0,false));
+        match command{
+            Transport::SetVolume(v)=>{
+                if self.volume_ui==Some((v,false)){return;}
+                self.volume_ui=Some((v,false));
+                self.volume_quiet_until=self.t+0.9;
+                cmds.push(Cmd::SetVolume(v));
+            }
+            Transport::SetMute(m)=>{
+                if muted==m && self.volume_ui.is_some(){return;}
+                self.volume_ui=Some((volume,m));
+                self.volume_quiet_until=self.t+0.9;
+                cmds.push(Cmd::ToggleMute);
+            }
+            _=>return,
+        }
     }
 
     pub(crate) fn music_volume_bounds(&self)->Rect {
@@ -309,7 +321,7 @@ impl App {
             self.music_volume_open=false;
         }
         let a=ctx.animate_bool_with_time(egui::Id::new("music-volume-open"),self.music_volume_open,0.12);
-        let Some((volume,muted))=self.music_volume_ui else{return;};
+        let Some((volume,muted))=self.volume_ui else{return;};
         if a<0.01{return;}
         let popup=c.shifted(placed.min.x-bounds.min.x,placed.min.y-bounds.min.y).faded(a);
         let popup=if self.music_volume_open{popup}else{popup.ghost()};
@@ -333,13 +345,13 @@ impl App {
             }
         }else if popup.live && panel.contains(ctx.pointer_hover_pos().unwrap_or(Pos2::ZERO)) {
             let delta=ctx.input(|i|i.raw_scroll_delta.y);
-            if delta.abs()>0.5{command=Some(Transport::SetVolume((volume as f32+delta/120.0*4.0).round().clamp(0.0,100.0) as u32));}
+            if delta.abs()>0.5{command=Some(Transport::SetVolume((volume as f32+delta/120.0*2.0).round().clamp(0.0,100.0) as u32));}
         }
-        let mute=popup.hit(353.0,82.0,28.0,20.0,"m-volume-mute").on_hover_text(if muted{crate::tr!("恢复音乐音量", "Unmute music")}else{crate::tr!("静音音乐，保留当前音量", "Mute music and keep the volume level")});
+        let mute=popup.hit(353.0,82.0,28.0,20.0,"m-volume-mute").on_hover_text(if muted{crate::tr!("恢复系统音量", "Unmute system volume")}else{crate::tr!("静音系统音量，保留当前音量", "Mute system volume and keep the level")});
         let (hover,press)=popup.hover_t(&mute);
         if popup.live && mute.clicked(){command=Some(Transport::SetMute(!muted));}
         if let Some(command)=command {self.change_music_volume(command,cmds);}
-        let (volume,muted)=self.music_volume_ui.unwrap_or((volume,muted));
+        let (volume,muted)=self.volume_ui.unwrap_or((volume,muted));
         let ink=if muted{theme::GRAY}else{theme::WHITE};
         popup.centered_text(367.0,20.0,&format!("{volume}%"),10.5,W::Semibold,ink,H::Center);
         popup.fill(364.5,32.0,5.0,43.0,2.5,if glassy {Color32::from_black_alpha(66)}else{Color32::from_gray(68)});
