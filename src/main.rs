@@ -1327,7 +1327,11 @@ impl eframe::App for Shell {
                 out.resident_clip.as_deref().filter(|_| !hidden_now),
             );
             // 游戏防误触时保持窗口区域为空，触摸唤醒区即使返回 HTTRANSPARENT 也会挡住其他进程的点击。
-            let touch_only = !game_guard && !out.handoff_hidden && (hidden_now || out.click_through && out.notice_hit.is_none());
+            // 触摸唤醒区只用于全屏隐藏：它会摘掉 WS_EX_TRANSPARENT 只靠 HTTRANSPARENT 放行鼠标，
+            // 而 HTTRANSPARENT 只在同线程窗口间传递，跨进程点击会被岛体吞掉（半透明歌词/细线
+            // 在触摸屏机器上完全点不穿）。ghost/细线改走 passive 的 WS_EX_TRANSPARENT 真穿透，
+            // 鼠标移到上边缘时悬停轮询会先关 click_through，双击展开不受影响。
+            let touch_only = !game_guard && !out.handoff_hidden && hidden_now;
             let watch_blank = !hidden_now && self.app.touch_blank_watch_active();
             let has_touch = (touch_only || watch_blank) && !env.screen_locked && unsafe {
                 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_MAXIMUMTOUCHES};
