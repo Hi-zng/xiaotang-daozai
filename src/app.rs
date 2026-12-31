@@ -1169,8 +1169,10 @@ pub struct App {
     browser_minimal_active:bool,
     /// 半透明歌词条当前不透明度（平滑过渡，1=正常）。
     ghost_alpha:f32,
+    ghost_content_alpha:f32,
     /// 上一次在歌词条上边缘右键按下的时刻与位置，用于右键双击展开判定。
     ghost_right_press:Option<(f64,Pos2)>,
+    ghost_right_down:bool,
     /// 「跟随鼠标」的换屏状态与光标所在的屏幕。
     follow:crate::follow_display::Follow,
     cursor_display:Option<String>,
@@ -1479,7 +1481,7 @@ impl App {
             settings_plugin:None,
             #[cfg(windows)]
             island_hotkey_error: false,
-            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, ghost_alpha:1.0, ghost_right_press:None, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
+            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, ghost_alpha:1.0, ghost_content_alpha:1.0, ghost_right_press:None, ghost_right_down:false, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, message_light: Default::default(), notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), qq_order:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             #[cfg(windows)]
@@ -3712,7 +3714,7 @@ impl App {
         // 只有移到岛最上边缘（底部停靠为最下边缘）才恢复命中，在该边缘右键双击展开。
         let ghost=self.ghost_lyrics_active() && self.notice.is_none() && self.notification_bell().is_none() && self.position_drag.is_none();
         let ghost_edge=ghost.then(||{
-            let edge=8.0;
+            let edge=12.0;
             if self.dock()==model::Dock::Bottom {
                 Rect::from_min_max(Pos2::new(hit.left(),(hit.bottom()-edge).max(hit.top())),hit.max)
             } else {
@@ -3725,14 +3727,28 @@ impl App {
         // 边缘命中时 click_through 已关，右键落在本窗口，不会弹浏览器右键菜单。
         let ghost_double_clicked={
             let mut double=false;
+            // 窗口穿透时 egui 可能收不到右键事件（事件落到浏览器），再用全局按键状态
+            // 轮询兜底：边缘区内右键按下沿同样计数，与 egui 事件按 150ms 去重。
+            #[cfg(windows)]
+            let polled_pressed={
+                let down=unsafe{windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(
+                    windows::Win32::UI::Input::KeyboardAndMouse::VK_RBUTTON.0 as i32)<0};
+                let pressed=down && !self.ghost_right_down;
+                self.ghost_right_down=down;
+                pressed
+            };
+            #[cfg(not(windows))]
+            let polled_pressed=false;
             if ghost_edge_hovered
-                && ui.ctx().input(|i|i.pointer.button_pressed(egui::PointerButton::Secondary)) {
+                && (polled_pressed || ui.ctx().input(|i|i.pointer.button_pressed(egui::PointerButton::Secondary))) {
                 if let Some(pos)=env.cursor {
-                    if self.ghost_right_press.is_some_and(|(t,p)|env.t-t<=0.5 && p.distance(pos)<=8.0) {
-                        double=true;
-                        self.ghost_right_press=None;
-                    } else {
-                        self.ghost_right_press=Some((env.t,pos));
+                    match self.ghost_right_press {
+                        Some((t,_)) if env.t-t<0.15 => {}
+                        Some((t,p)) if env.t-t<=0.65 && p.distance(pos)<=12.0 => {
+                            double=true;
+                            self.ghost_right_press=None;
+                        }
+                        _ => self.ghost_right_press=Some((env.t,pos)),
                     }
                 }
             }
@@ -4046,7 +4062,12 @@ impl App {
         } else {1.0};
         self.ghost_alpha=anim::approach(self.ghost_alpha,ghost_target,10.0,dt);
         if (self.ghost_alpha-ghost_target).abs()<0.01 {self.ghost_alpha=ghost_target;}
-        if self.ghost_alpha<0.999 {ui.multiply_opacity(self.ghost_alpha);}
+        // 液态玻璃分层：ghost_alpha 只管玻璃着色深浅，文字/图标保持高不透明度，
+        // 靠背景模糊+着色+阴影与下层文字分离，而不是整窗一起变淡。
+        self.ghost_content_alpha=if self.ghost_alpha<0.999 {
+            (self.ghost_alpha*3.1).clamp(0.60,1.0)
+        } else {1.0};
+        if self.ghost_content_alpha<0.999 {ui.multiply_opacity(self.ghost_content_alpha);}
         let want = want && !hotkey_closed && !self.follow.minimal();
         let hover_delay=if hover_opened {0.0} else {self.settings.expand_speed.hover_delay(self.effective_minimal() && !near_strip)};
         self.morph(want, hotkey_closed, hover_delay, env.t, dt, click_strip && near_strip);
@@ -4173,6 +4194,17 @@ impl App {
         let surface_motion = animated_surface && !env.screen_locked && !env.fullscreen_hidden
             && bar::animations_enabled();
         let _body_slot = (!self.glassy()).then(|| self.paint_body(&body_painter, body, flare, flare_h, radius, feather));
+        if ghost && self.ghost_alpha<0.999 && body.height()>=10.0 {
+            // 液态玻璃边缘高光：整圈细描边把玻璃边界从背景里勾出来。
+            let rim=Color32::from_white_alpha(120);
+            if pill {
+                let r=radius.min(body.width().min(body.height())*0.5);
+                painter.rect_stroke(body.shrink(0.5),r,egui::Stroke::new(1.0_f32,rim),egui::StrokeKind::Inside);
+            } else if dock==model::Dock::Top {
+                let edge=Rect::from_min_max(body.min+Vec2::new(0.5,0.0),body.max-Vec2::new(0.5,0.5));
+                painter.add(egui::Shape::line(shape::outline(edge,flare,flare_h,(radius-0.5).max(0.0)),egui::Stroke::new(1.0_f32,rim)));
+            }
+        }
         if animated_surface {
             let brightness = lerp(if inside { 1.0 } else { 0.78 }, 0.64, pc);
             crate::animated_skin::draw(&body_painter, body, radius, (!pill).then_some((dock, flare, flare_h)),
@@ -4488,7 +4520,7 @@ impl App {
         let resident_clip=(!self.open && (click_strip || !side && !minimal_strip) && pc<=0.1 && lifted<0.001 && self.drag_stretch.pos.abs()<=0.001 && !self.drag_hot
             && self.w.settled(self.panel_width()) && self.h.settled(self.expanded_height()) && center_guide.is_none() && !message_light && self.shelf_menu_rect.is_none()).then(&outlines);
         let ghost_out=ghost && !self.open;
-        let glass_region=((glass_skin && self.settings.glass_blur || env.opaque_surface) && !ghost_out)
+        let glass_region=(glass_skin && self.settings.glass_blur || env.opaque_surface || ghost_out && self.settings.glass_blur)
             .then(||resident_clip.clone().unwrap_or_else(outlines));
         self.update_position_drag(&ctx,env,dt);
         let water_view_transition = self.open && self.page == WATER_PAGE && self.subpage.is_none() && !self.sit_mode
@@ -4576,7 +4608,7 @@ impl App {
         } else { repaint_after };
         cmds.append(&mut self.pending);
         let next_hit=if ghost_out {
-            let edge=8.0;
+            let edge=12.0;
             if dock==model::Dock::Bottom {
                 Rect::from_min_max(Pos2::new(panel.left(),(panel.bottom()-edge).max(panel.top())),panel.max)
             } else {
@@ -4639,7 +4671,7 @@ impl App {
             // 换屏淡出、淡入时细线随不透明度消失，系统模糊底板不能单独留在原处。
             glass: glass_region.filter(|_| alpha >= 0.5),
             handoff_hidden: env.opaque_surface && alpha < 0.5,
-            blur: glass_skin && self.settings.glass_blur && embed < 0.5 && !ghost_out,
+            blur: (glass_skin || ghost_out) && self.settings.glass_blur && embed < 0.5,
             #[cfg(all(windows, feature = "sdk-material"))]
             material_layer,
             resident_clip,
@@ -5103,6 +5135,11 @@ impl App {
         if let Some(skin)=self.plugins.active_skin().filter(|skin|matches!(skin.base,model::Skin::Classic|model::Skin::Cream)) {
             let [r,g,b]=skin.palette.paper;
             return Color32::from_rgb(r,g,b);
+        }
+        // ghost 时着色按 ghost_alpha 出，内容乘数已另行放大，这里除回去对齐。
+        if self.ghost_alpha<0.999 {
+            let a=(255.0*self.ghost_alpha/self.ghost_content_alpha.max(0.01)).clamp(0.0,255.0) as u8;
+            return Color32::from_rgba_unmultiplied(14,16,22,a);
         }
         let alpha=(self.glass_tint.clamp(0.0,1.0)*255.0).round() as u8;
         match self.effective_skin() {
@@ -5662,6 +5699,11 @@ impl App {
             let (music_bar_extra,hover_inset)=self.music_bar_spacing();
             let position=c.pos(left+content_width-music_bar_extra-(self.lyric_base_width()+hover_inset)/2.0,center_y-galley.size().y/2.0+(1.0-fade)*3.0);
             let ink=if lyric.is_some(){theme::WHITE}else{theme::GRAY};
+            if self.ghost_alpha<0.999 {
+                // 玻璃上的文字阴影：背景再花也能把歌词从下层文字里分出来。
+                c.painter.galley(position+Vec2::new(0.0,1.2),galley.clone(),Color32::from_black_alpha(175));
+                c.painter.galley(position, galley.clone(),Color32::from_black_alpha(90));
+            }
             #[cfg(feature="sdk-js")]
             let styled=if let Some((i,lyrics,surface))=lyric.zip(self.ly.lyrics.as_ref()).zip(self.plugins.lyrics_surface(true))
                 .map(|((i,lyrics),surface)|(i,lyrics,surface)).filter(|_|self.settings.island_lyric_style && !self.island_lyric_style_map.is_empty()) {

@@ -21,7 +21,9 @@ use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDRO
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DispatcherQueueOptions, RoInitialize, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT, RO_INIT_SINGLETHREADED};
 
-/// 底板窗口：鼠标一律穿透、不激活。
+/// 底板窗口：鼠标一律穿透、不激活。WS_EX_TRANSPARENT 是关键：只有 WM_NCHITTEST
+/// 返回 HTTRANSPARENT 时点击只让给同线程窗口，跨进程（浏览器）会被底板吞掉，
+/// 半透明歌词开着模糊时就点不穿。
 unsafe extern "system" fn backdrop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
@@ -42,7 +44,7 @@ fn create_backdrop_window() -> windows::core::Result<HWND> {
     const WS_EX_NOREDIRECTIONBITMAP: WINDOW_EX_STYLE = WINDOW_EX_STYLE(0x0020_0000);
     unsafe {
         CreateWindowExW(
-            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT,
             class,
             windows::core::w!(""),
             WS_POPUP,
