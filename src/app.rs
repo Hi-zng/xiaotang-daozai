@@ -1173,6 +1173,10 @@ pub struct App {
     /// 上一次在歌词条上边缘右键按下的时刻与位置，用于右键双击展开判定。
     ghost_right_press:Option<(f64,Pos2)>,
     ghost_right_down:bool,
+    ghost_left_down:bool,
+    ghost_right_held:bool,
+    /// 上一次在歌词条上单键按下的时刻、位置与是否右键，用于双击展开判定。
+    ghost_last_press:Option<(f64,Pos2,bool)>,
     /// 「跟随鼠标」的换屏状态与光标所在的屏幕。
     follow:crate::follow_display::Follow,
     cursor_display:Option<String>,
@@ -1247,6 +1251,9 @@ pub struct App {
     pub(crate) music_volume_ui: Option<(u32,bool)>,
     pub(crate) music_volume_quiet_until: f64,
     pub(crate) music_volume_open: bool,
+    /// 滚轮调音量时自动弹出的竖条显示到这个时刻（停滚 1.5 秒消失）；
+    /// 与点击展开的常开状态分开，鼠标在条上时持续续期。
+    pub(crate) music_volume_wheel_until: f64,
     pub(crate) music_launcher: crate::music_launcher::Launcher,
     pub(crate) music_picker: crate::avoidance::Picker,
     /// 拖动进度条松手后先用本地目标值显示：播放器回报新位置有延迟，等追上、换歌或超时再交还（来自 PR #162）。
@@ -1485,7 +1492,7 @@ impl App {
             settings_plugin:None,
             #[cfg(windows)]
             island_hotkey_error: false,
-            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, ghost_alpha:1.0, ghost_content_alpha:1.0, ghost_right_press:None, ghost_right_down:false, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), cover_tint_a:0.0, volume_wheel_acc:0.0, screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
+            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, ghost_alpha:1.0, ghost_content_alpha:1.0, ghost_right_press:None, ghost_right_down:false, ghost_left_down:false, ghost_right_held:false, ghost_last_press:None, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), cover_tint_a:0.0, volume_wheel_acc:0.0, screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, message_light: Default::default(), notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), qq_order:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             #[cfg(windows)]
@@ -1509,6 +1516,7 @@ impl App {
             music_volume_ui: None,
             music_volume_quiet_until: 0.0,
             music_volume_open: false,
+            music_volume_wheel_until: 0.0,
             music_launcher: Default::default(),
             music_picker: Default::default(),
             music_seek_ui: None,
@@ -2873,7 +2881,7 @@ impl App {
             self.drag_departing=false;
             self.drag_saved=None;
         }
-        self.music_volume_open=false;
+        self.close_music_volume();
         self.subpage=None;
         let elapsed = self.page_e();
         let outgoing = self.page_outgoing_opacity(elapsed);
@@ -3716,24 +3724,54 @@ impl App {
         self.last_hit=hit;
         // 浏览器避让歌词条：平时黑色显示；鼠标移到岛上变半透明且整岛真穿透
         // （WS_EX_TRANSPARENT，点击落到后面应用）；左右键一起按下展开。
-        let ghost=self.ghost_lyrics_active() && self.notice.is_none() && self.notification_bell().is_none() && self.position_drag.is_none();
+        // 通知/铃铛出现也不能关 ghost：关了 notice_hit 就非空、整岛挡点击，
+        // 穿透随通知来去时好时坏。避让态一律真穿透，展开走双击/左右键同按。
+        let ghost=self.ghost_lyrics_active() && self.position_drag.is_none();
         let ghost_hovered=ghost && env.cursor.is_some_and(|c|hit.contains(c));
         let ghost_both_clicked={
-            // 穿透态窗口收不到点击，左右键同按走全局按键状态轮询；
-            // egui 事件作兜底（非穿透帧）。同按只触发一次，两键都松开才复位。
+            // 穿透态窗口收不到点击，展开手势走全局按键状态轮询；
+            // egui 事件作兜底（非穿透帧/测试）。左右键同按与单键双击（左/右）
+            // 都展开；同按只触发一次，两键都松开才复位。
             #[cfg(windows)]
-            let polled_both=unsafe{
+            let (polled_left,polled_right)=unsafe{
                 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState,VK_LBUTTON,VK_RBUTTON};
-                GetAsyncKeyState(VK_LBUTTON.0 as i32)<0 && GetAsyncKeyState(VK_RBUTTON.0 as i32)<0
+                (GetAsyncKeyState(VK_LBUTTON.0 as i32)<0,GetAsyncKeyState(VK_RBUTTON.0 as i32)<0)
             };
             #[cfg(not(windows))]
-            let polled_both=false;
-            let egui_both=ui.ctx().input(|i|i.pointer.primary_down() && i.pointer.secondary_down());
-            let both=polled_both || egui_both;
-            let fire=ghost_hovered && both && !self.ghost_right_down;
+            let (polled_left,polled_right)=(false,false);
+            let (egui_left,egui_right,egui_press)=ui.ctx().input(|i|(
+                i.pointer.primary_down(),i.pointer.secondary_down(),
+                i.events.iter().find_map(|e|match e{
+                    egui::Event::PointerButton{pos,button,pressed:true,..}=>Some((*pos,*button==egui::PointerButton::Secondary)),
+                    _=>None,
+                })));
+            let left=polled_left || egui_left;
+            let right=polled_right || egui_right;
+            let both=left && right;
+            let mut fire=ghost_hovered && both && !self.ghost_right_down;
+            // 双击：同一键两次按下间隔 ≤650ms、位置接近，且另一键没按着。
+            let press_edge=if egui_press.is_some() {egui_press}
+                else if left && !self.ghost_left_down && !right {env.cursor.map(|c|(c,false))}
+                else if right && !self.ghost_right_held && !left {env.cursor.map(|c|(c,true))}
+                else {None};
+            if ghost_hovered {
+                if let Some((pos,secondary))=press_edge {
+                    if self.ghost_last_press.is_some_and(|(at,prev,prev_secondary)|
+                        secondary==prev_secondary && self.t-at<=0.65 && pos.distance(prev)<=24.0) {
+                        fire=true;
+                        self.ghost_last_press=None;
+                    } else {
+                        self.ghost_last_press=Some((self.t,pos,secondary));
+                    }
+                }
+            } else if !ghost {
+                self.ghost_last_press=None;
+            }
+            self.ghost_left_down=left;
+            self.ghost_right_held=right;
             if both {self.ghost_right_down=true;}
-            else if !polled_both && !egui_both {self.ghost_right_down=false;}
-            if !ghost {self.ghost_right_down=false;}
+            else if !right {self.ghost_right_down=false;}
+            if !ghost {self.ghost_right_down=false;self.ghost_left_down=false;self.ghost_right_held=false;}
             fire
         };
         let page_before=self.page;
@@ -3815,8 +3853,8 @@ impl App {
             }
             self.last_cursor = env.cursor;
         }
-        if self.music_volume_open && ctx.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::Escape)) {
-            self.music_volume_open=false;
+        if self.music_volume_shown() && ctx.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::Escape)) {
+            self.close_music_volume();
         }
         #[cfg(feature="sdk-js")]
         if self.plugin_form_focused && !ctx.viewport(|viewport|viewport.ime_owns_keys)
@@ -3865,7 +3903,7 @@ impl App {
                 let mail_reading=inside && self.page==5 && self.mail.open_uid.is_some();
                 let mail_list=self.page==5 && !self.mail.accounts.is_empty() && self.mail.open_uid.is_none() && self.mail_list_bounds().contains(cursor);
                 let music_volume=self.page==0 && (Rect::from_min_max(Pos2::new(354.0,106.0),Pos2::new(380.0,130.0)).contains(cursor)
-                    || self.music_volume_open && self.music_volume_bounds().contains(cursor));
+                    || self.music_volume_shown() && self.music_volume_bounds().contains(cursor));
                 #[cfg(feature="sdk-js")]
                 let status_scroll=self.plugin_canvas_frame.as_ref().is_some_and(|(page, frame)| {
                     let pointer = env.cursor.unwrap();
@@ -3922,7 +3960,7 @@ impl App {
                 }
             }
         } else {self.wheel_delta=0.0;}
-        let volume_dragging=self.music_volume_open && ctx.is_being_dragged(egui::Id::new(("card-drag",true,"m-volume-track")));
+        let volume_dragging=self.music_volume_shown() && ctx.is_being_dragged(egui::Id::new(("card-drag",true,"m-volume-track")));
         let time_dragging=self.page==TIME_ISLAND_PAGE
             && ctx.is_being_dragged(egui::Id::new(("card-drag",true,"island-timeline")));
         // 切走窗口可能收不到抬起事件，不能让预览一直跟着鼠标。
@@ -5542,7 +5580,7 @@ impl App {
             self.hover_since=None;
             self.leave_since=None;
             self.forced_open_until=0.0;
-            self.music_volume_open=false;
+            self.close_music_volume();
             self.w.tune(CLOSE.0, CLOSE.1);
             self.h.tune(CLOSE.0, CLOSE.1);
             self.w.target=bw;
@@ -5577,7 +5615,7 @@ impl App {
                 let since = *self.leave_since.get_or_insert(t);
                 if close_now || t - since >= LEAVE_DELAY {
                     self.open = false;
-                    self.music_volume_open=false;
+                    self.close_music_volume();
                     self.leave_since = None;
                     self.w.tune(CLOSE.0, CLOSE.1);
                     self.h.tune(CLOSE.0, CLOSE.1);
@@ -6816,7 +6854,7 @@ impl App {
             self.music_restart_at=None;
             self.music_volume_ui=None;
             self.music_volume_quiet_until=0.0;
-            self.music_volume_open=false;
+            self.close_music_volume();
             self.media=NowPlaying::default();
             self.media_anchor=(String::new(),0.0,0.0,false);
             self.music_artwork=None;

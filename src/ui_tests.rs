@@ -3536,7 +3536,7 @@ fn music_volume_popup_slider_unmutes_and_scrolls_without_changing_pages(){
     h.click(H::local(367.0,53.5));
     assert_eq!(h.app.volume_ui,Some((50,false)));
     assert!(h.cmds.contains(&crate::app::Cmd::SetVolume(50)));
-    h.wheel(120.0);assert_eq!(h.app.volume_ui,Some((52,false)),"滚轮每格2%");assert_eq!(h.app.page,0);
+    h.wheel(120.0);assert_eq!(h.app.volume_ui,Some((51,false)),"滚轮每格1%");assert_eq!(h.app.page,0);
     h.click(H::local(367.0,32.0));assert_eq!(h.app.volume_ui,Some((100,false)));
     h.click(H::local(367.0,75.0));assert_eq!(h.app.volume_ui,Some((0,false)));
     h.click(H::local(387.0,68.0));assert_eq!(h.app.page,0,"浮条遮挡部分不能穿透触发翻页");
@@ -3582,12 +3582,55 @@ fn music_volume_wheel_controls_system_volume_without_music_session(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),volume:Some((60,true)),..Default::default()};
     h.app.volume_ui=Some((45,false));h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.hover(H::local(367.0,118.0),0.2);h.wheel(120.0);
-    assert!(h.cmds.contains(&crate::app::Cmd::SetVolume(47)),"音量={:?} 命令={:?} 页={} 指针={:?}",h.app.volume_ui,h.cmds,h.app.page,h.cursor);
-    assert_eq!(h.app.volume_ui,Some((47,false)));
+    assert!(h.cmds.contains(&crate::app::Cmd::SetVolume(46)),"音量={:?} 命令={:?} 页={} 指针={:?}",h.app.volume_ui,h.cmds,h.app.page,h.cursor);
+    assert_eq!(h.app.volume_ui,Some((46,false)));
     h.media.source="cloudmusic.exe".into();h.media.volume=Some((22,false));h.frame(vec![]);
-    assert_eq!(h.app.volume_ui,Some((47,false)),"换播放器不改变系统音量显示");
+    assert_eq!(h.app.volume_ui,Some((46,false)),"换播放器不改变系统音量显示");
     h.media.volume=None;h.cmds.clear();h.wheel(120.0);
-    assert!(h.cmds.contains(&crate::app::Cmd::SetVolume(49)),"没有音乐会话时按钮也可用");
+    assert!(h.cmds.contains(&crate::app::Cmd::SetVolume(47)),"没有音乐会话时按钮也可用");
+}
+
+#[test]
+fn music_volume_wheel_pops_slider_and_hides_after_idle(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),volume:Some((60,false)),..Default::default()};
+    h.app.volume_ui=Some((45,false));h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.hover(H::local(367.0,118.0),0.2);
+    assert!(!h.app.music_volume_shown(),"没滚轮时竖条不显示");
+    h.wheel(120.0);
+    assert_eq!(h.app.volume_ui,Some((46,false)),"滚轮一格1%");
+    assert!(h.app.music_volume_shown() && !h.app.music_volume_open,"滚轮自动弹出竖条但非常开");
+    // 鼠标移到竖条上停留超过 1.5 秒不消失，且能点静音。
+    h.hover(H::local(367.0,92.0),2.0);
+    assert!(h.app.music_volume_shown(),"鼠标在竖条上时不消失");
+    h.click(H::local(367.0,92.0));
+    assert_eq!(h.app.volume_ui,Some((46,true)),"滚轮弹出的竖条能点静音");
+    assert!(h.cmds.contains(&crate::app::Cmd::ToggleMute));
+    // 移开且停滚满 1.5 秒后消失。
+    h.hover(H::local(180.0,45.0),1.6);
+    assert!(!h.app.music_volume_shown(),"移开停滚1.5秒后竖条消失");
+    // 滚轮弹出后点击按钮转为常开，再点收起。
+    h.hover(H::local(367.0,118.0),0.2);h.wheel(-120.0);
+    assert!(h.app.music_volume_shown() && !h.app.music_volume_open);
+    h.click(H::local(367.0,118.0));
+    assert!(h.app.music_volume_open,"滚轮弹出时点击转为常开");
+    h.hover(H::local(180.0,45.0),2.0);
+    assert!(h.app.music_volume_shown(),"常开不随停滚消失");
+    h.click(H::local(367.0,118.0));
+    assert!(!h.app.music_volume_shown(),"再点按钮收起");
+}
+
+#[test]
+fn music_volume_wheel_small_deltas_accumulate_to_one_percent(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),volume:Some((60,false)),..Default::default()};
+    h.app.volume_ui=Some((45,false));h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.hover(H::local(367.0,118.0),0.2);
+    // 高精度滚轮小 delta：先弹竖条给反馈，累积满一格才发 1%。
+    for _ in 0..3 {h.wheel(10.0);}
+    assert!(h.app.music_volume_shown(),"小 delta 也先弹出竖条");
+    assert_eq!(h.app.volume_ui,Some((45,false)),"未满一格不改音量也不吞余量");
+    for _ in 0..9 {h.wheel(10.0);}
+    assert_eq!(h.app.volume_ui,Some((46,false)),"小 delta 累积满一格调1%：{:?}",h.app.volume_ui);
+    assert!(h.cmds.contains(&crate::app::Cmd::SetVolume(46)));
 }
 
 #[test]
@@ -4374,6 +4417,9 @@ fn ghost_lyrics_black_until_hover_then_translucent_click_through_both_buttons_ex
     assert!(!h.app.open,"左键单击不应展开");
     h.right_click(body);
     assert!(!h.app.open,"右键单击不应展开");
+    // 双击展开（与左右键同按并存）
+    h.click(body);h.click(body);
+    assert!(h.app.open,"左键双击应展开");
     // 没歌词时保持细线
     let mut h=H::new();
     h.app.settings.browser_minimal=true;h.app.settings.island_lyrics=true;
@@ -16883,14 +16929,6 @@ function refresh({pinnedEntry}) {
         for _ in 0..5 {frame(&mut h,Some(pos),vec![egui::Event::PointerMoved(pos)]);}
         assert!(!h.app.open,"{dock:?} 短暂掠过不能展开");
         for _ in 0..40 {frame(&mut h,Some(pos),vec![egui::Event::PointerMoved(pos)]);}
-        assert!(h.app.open && h.app.is_plugin_status_page(),"{dock:?} 悬停应打开插件页");
-        assert!(h.app.plugins.status_page(id).and_then(|(_,status,_)|status).is_some_and(|s|s.label=="全部待办"),
-            "悬停不应触发插件的快捷视图或动作");
-        for _ in 0..90 {frame(&mut h,None,vec![egui::Event::PointerGone]);}
-        assert!(!h.app.open);
-    }
-}
-vec![egui::Event::PointerMoved(pos)]);}
         assert!(h.app.open && h.app.is_plugin_status_page(),"{dock:?} 悬停应打开插件页");
         assert!(h.app.plugins.status_page(id).and_then(|(_,status,_)|status).is_some_and(|s|s.label=="全部待办"),
             "悬停不应触发插件的快捷视图或动作");

@@ -253,13 +253,21 @@ impl App {
         let hint=crate::tr!("系统音量 {volume}%{mute} · 点击展开 · 滚轮调节", "System volume {volume}%{mute} · Click for controls · Scroll to adjust"; mute=if muted{crate::tr!("（已静音）", " (muted)")}else{""});
         let volume_button=volume_button.on_hover_text(hint);
         if c.live {
-            if volume_button.clicked(){self.music_volume_open=!self.music_volume_open;}
+            // 点击展开/收起保留：常开时点一下全关；滚轮弹出时点一下转为常开。
+            if volume_button.clicked(){
+                if self.music_volume_open{self.close_music_volume();}else{self.music_volume_open=true;}
+            }
             // 用按钮矩形判悬停，避免上层控件抢走 hovered 导致滚轮不生效。
             let pointer=c.ui.ctx().pointer_hover_pos();
             if pointer.is_some_and(|p|volume_button.rect.contains(p)){
                     let delta=c.ui.ctx().input(|i|i.raw_scroll_delta.y);
-                    if let Some(v)=self.volume_wheel_target(volume,delta){
-                        self.change_music_volume(Transport::SetVolume(v),cmds);
+                    if delta.abs()>0.5 {
+                        // 滚轮一动就弹出竖条＋百分比给反馈，停滚 1.5 秒消失；
+                        // 小 delta 还没累积满一格时也先弹，让用户看到当前值。
+                        self.music_volume_wheel_until=self.t+1.5;
+                        if let Some(v)=self.volume_wheel_target(volume,delta){
+                            self.change_music_volume(Transport::SetVolume(v),cmds);
+                        }
                     }
             }
         }
@@ -295,7 +303,8 @@ impl App {
     /// 音乐页音量直接控制 Windows 系统主音量，与任务栏/键盘同步；
     /// 本地先乐观更新显示，采样回读在 quiet 期后接管，避免滚轮数字跳回。
     /// 滚轮增量换算：egui 一格滚轮 raw_scroll_delta 约 40 点（line_scroll_speed），
-    /// 旧公式 delta/120*2 一格只有 0.67、取整后音量不变。按 40 点一格=2% 累积余量。
+    /// 旧公式 delta/120*2 一格只有 0.67、取整后音量不变。按 40 点一格=1% 累积余量，
+    /// 触控板/高精度滚轮的小 delta 累积满一格再发，不被取整吞掉。
     fn volume_wheel_target(&mut self,volume:u32,delta:f32)->Option<u32>{
         if delta.abs()<0.5 {return None;}
         if self.volume_wheel_acc*delta<0.0 {self.volume_wheel_acc=0.0;}
@@ -303,7 +312,17 @@ impl App {
         let steps=(self.volume_wheel_acc/40.0).trunc();
         if steps==0.0 {return None;}
         self.volume_wheel_acc-=steps*40.0;
-        Some((volume as f32+steps*2.0).clamp(0.0,100.0) as u32)
+        Some((volume as f32+steps*1.0).clamp(0.0,100.0) as u32)
+    }
+
+    /// 音量竖条当前是否显示：点击展开的常开，或滚轮弹出未到期。
+    pub(crate) fn music_volume_shown(&self)->bool{
+        self.music_volume_open || self.t<self.music_volume_wheel_until
+    }
+
+    pub(crate) fn close_music_volume(&mut self){
+        self.music_volume_open=false;
+        self.music_volume_wheel_until=0.0;
     }
 
     fn change_music_volume(&mut self,command:Transport,cmds:&mut Vec<Cmd>){
@@ -336,14 +355,26 @@ impl App {
         let bounds=MUSIC_VOLUME_RECT;
         let panel=c.rect(placed.min.x,placed.min.y,placed.width(),placed.height());
         let trigger=c.rect(354.0,106.0,26.0,24.0);
-        if self.music_volume_open && ctx.input(|i|i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p|!panel.contains(p) && !trigger.contains(p))){
-            self.music_volume_open=false;
+        if self.music_volume_shown() && ctx.input(|i|i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p|!panel.contains(p) && !trigger.contains(p))){
+            self.close_music_volume();
         }
-        let a=ctx.animate_bool_with_time(egui::Id::new("music-volume-open"),self.music_volume_open,0.12);
+        // 鼠标在竖条上时不消失：持续把滚轮弹出的截止时间往后推，
+        // 移开后从最后一次续期起停滚满 1.5 秒才消失。
+        if self.music_volume_shown() && !self.music_volume_open
+            && ctx.pointer_hover_pos().is_some_and(|p|panel.contains(p)) {
+            self.music_volume_wheel_until=self.t+1.5;
+        }
+        let shown=self.music_volume_shown();
+        if shown && !self.music_volume_open {
+            // 到期消失不依赖下一次输入：按剩余时间约一帧重绘。
+            let wait=(self.music_volume_wheel_until-self.t).clamp(0.016,1.5);
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        }
+        let a=ctx.animate_bool_with_time(egui::Id::new("music-volume-open"),shown,0.12);
         let Some((volume,muted))=self.volume_ui else{return;};
         if a<0.01{return;}
         let popup=c.shifted(placed.min.x-bounds.min.x,placed.min.y-bounds.min.y).faded(a);
-        let popup=if self.music_volume_open{popup}else{popup.ghost()};
+        let popup=if shown{popup}else{popup.ghost()};
         // 浮条最后绘制并占据整块命中区域，防止点击穿到后面的翻页按钮。
         popup.hit(bounds.min.x,bounds.min.y,bounds.width(),bounds.height(),"m-volume-surface");
         let glassy=self.glassy();
@@ -364,12 +395,17 @@ impl App {
             }
         }else if popup.live && panel.contains(ctx.pointer_hover_pos().unwrap_or(Pos2::ZERO)) {
             let delta=ctx.input(|i|i.raw_scroll_delta.y);
+            if delta.abs()>0.5 && !self.music_volume_open {self.music_volume_wheel_until=self.t+1.5;}
             if let Some(v)=self.volume_wheel_target(volume,delta){command=Some(Transport::SetVolume(v));}
         }
         let mute=popup.hit(353.0,82.0,28.0,20.0,"m-volume-mute").on_hover_text(if muted{crate::tr!("恢复系统音量", "Unmute system volume")}else{crate::tr!("静音系统音量，保留当前音量", "Mute system volume and keep the level")});
         let (hover,press)=popup.hover_t(&mute);
         if popup.live && mute.clicked(){command=Some(Transport::SetMute(!muted));}
-        if let Some(command)=command {self.change_music_volume(command,cmds);}
+        if let Some(command)=command {
+            // 拖动/静音操作中不让滚轮弹出的竖条中途消失。
+            if !self.music_volume_open {self.music_volume_wheel_until=self.t+1.5;}
+            self.change_music_volume(command,cmds);
+        }
         let (volume,muted)=self.volume_ui.unwrap_or((volume,muted));
         let ink=if muted{theme::GRAY}else{theme::WHITE};
         popup.centered_text(367.0,20.0,&format!("{volume}%"),10.5,W::Semibold,ink,H::Center);
